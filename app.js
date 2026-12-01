@@ -243,6 +243,7 @@ const SEITEN = [
   { id: 'trainings', titel: 'Trainings', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteTrainings },
   { id: 'orte', titel: 'Trainingsorte', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteOrte },
   { id: 'trainerklassen', titel: 'Trainerklassen & PRAE', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteKlassen },
+  { id: 'wochenmail', titel: 'Wochen-Mail', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteWochenmail },
   { id: 'profil', titel: 'Profil', gruppe: 'Konto', sicht: () => true, render: seiteProfil },
 ];
 
@@ -858,6 +859,9 @@ async function seitePrae() {
 // ------------------------------------------------------------------ Profil
 async function seiteProfil() {
   const p = (await q(sb.from('prae_profile').select('*').eq('user_id', S.me.id).maybeSingle())) || {};
+  const einst = hatRolle() ? await q(sb.from('einstellungen').select('*').eq('id', 1).maybeSingle()) : null;
+  const mailWann = einst ? (einst.wochenmail_aktiv ? `Jeden ${WOCHENTAGE[einst.wochenmail_tag - 1]} um ${einst.wochenmail_stunde}:00 Uhr` : 'Derzeit vom Verein pausiert –') : 'Einmal pro Woche';
+  const mailTage = einst?.wochenmail_tage || 7;
   const radio = (feld, optionen) => optionen.map(([w, l]) => `<label class="check"><input type="radio" name="${feld}" value="${w}" ${(p[feld] || '') === w ? 'checked' : ''}>${l}</label>`).join('');
   const txt = (id, label, ph = '') => `<div><label for="p_${id}">${label}</label><input id="p_${id}" value="${esc(p[id] || '')}" placeholder="${ph}"></div>`;
   main().innerHTML = `<h1>Profil</h1>
@@ -868,6 +872,14 @@ async function seiteProfil() {
       <select id="pKlasse" required>${S.me.trainerklasse ? '' : '<option value="">– bitte auswählen –</option>'}${klasseOptionen(S.me.trainerklasse)}</select>
       <p class="klein">Eine Änderung gilt für alle Trainings ab heute. Bereits vergangene Trainings behalten die bisherige Klasse.</p>
       <p><button type="submit">Trainerklasse speichern</button></p></form></div>
+    <h2>Wöchentliche E-Mail</h2>
+    <div class="karte"><form id="fMail">
+      <p class="klein" style="margin-top:0">${esc(mailWann)} eine E-Mail mit deinen Trainings der nächsten ${mailTage} Tage (Datum, Uhrzeit, Ort, Gruppen, wer noch eingeteilt ist und Notizen).
+        Die Adresse sieht nur du. Sie wird nur für diese E-Mail verwendet.</p>
+      <label for="pMail">E-Mail-Adresse</label><input id="pMail" type="email" autocomplete="email" value="${esc(p.email || '')}" placeholder="name@beispiel.at">
+      <label class="check" style="margin-top:.6rem"><input type="checkbox" id="pWoche" ${p.wochenmail ? 'checked' : ''}>Ja, schick mir jede Woche meine Trainings</label>
+      <div class="zeile" style="margin-top:.75rem"><button type="submit">Speichern</button>
+        <button type="button" class="zweit" id="pMailTest">Test-E-Mail an mich senden</button></div></form></div>
     <h2>PIN ändern</h2>
     <div class="karte"><form id="fPin" class="raster">
       <div><label for="pin1">Neue PIN (6 Ziffern)</label><input id="pin1" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password"></div>
@@ -899,6 +911,26 @@ async function seiteProfil() {
     const k = Number($('#pKlasse').value);
     if (!k) return toast('Bitte eine Trainerklasse auswählen.');
     try { await q(sb.rpc('setze_trainerklasse', { k })); S.me.trainerklasse = k; toast('Trainerklasse gespeichert'); } catch (err) { fehler(err); }
+  };
+  $('#fMail').onsubmit = async (e) => {
+    e.preventDefault();
+    const email = $('#pMail').value.trim(), woche = $('#pWoche').checked;
+    if (woche && !email) return toast('Bitte zuerst eine E-Mail-Adresse eintragen.');
+    try { await q(sb.from('prae_profile').upsert({ user_id: S.me.id, email: email || null, wochenmail: woche && !!email })); toast('Gespeichert'); }
+    catch (err) { fehler(err); }
+  };
+  $('#pMailTest').onclick = async () => {
+    const email = $('#pMail').value.trim();
+    if (!email) return toast('Bitte zuerst eine E-Mail-Adresse eintragen und speichern.');
+    try {
+      await q(sb.from('prae_profile').upsert({ user_id: S.me.id, email }));
+      const { data, error } = await sb.functions.invoke('wochenmail', { body: { test: true } });
+      if (error) {
+        let t = ''; try { const b = await error.context.json(); t = b.error || ''; } catch { /* leer */ }
+        throw new Error(t || (error.context?.status === 404 ? 'Die Edge Function „wochenmail“ ist noch nicht eingerichtet.' : error.message));
+      }
+      toast(data?.gesendet ? `Test-E-Mail an ${email} verschickt` : (data?.hinweis || 'Keine E-Mail verschickt'), 5000);
+    } catch (err) { fehler(err); }
   };
   $('#fPin').onsubmit = async (e) => {
     e.preventDefault();
@@ -1556,6 +1588,33 @@ async function seiteKlassen() {
       try { await q(sb.from('trainerklassen').delete().eq('id', id)); seiteKlassen(); } catch (err) { fehler(err); }
     };
   });
+}
+
+// ------------------------------------------------------------------ Wochen-Mail (Admin)
+async function seiteWochenmail() {
+  const admin = istAdmin();
+  const e = await q(sb.from('einstellungen').select('*').eq('id', 1).single());
+  main().innerHTML = `<h1>Wochen-Mail</h1>
+    <p class="hinweis">Alle, die im Profil „Ja, schick mir jede Woche meine Trainings“ angehakt haben, bekommen zum eingestellten Zeitpunkt eine E-Mail
+      mit ihren Trainings der nächsten Tage (Versand vor 14 Uhr: ab dem selben Tag, sonst ab dem nächsten Tag). Wer nicht eingeteilt ist, bekommt keine Mail.</p>
+    <div class="karte"><form id="fWm">
+      <label class="check" style="margin-top:0"><input type="checkbox" id="wmAktiv" ${e.wochenmail_aktiv ? 'checked' : ''}><b>Wochen-Mail verschicken</b></label>
+      <div class="raster">
+        <div><label for="wmTag">Wochentag</label><select id="wmTag">${WOCHENTAGE.map((w, i) => `<option value="${i + 1}" ${e.wochenmail_tag === i + 1 ? 'selected' : ''}>${w}</option>`).join('')}</select></div>
+        <div><label for="wmTage">Wie viele Tage im Voraus?</label><input id="wmTage" type="number" min="1" max="31" required value="${e.wochenmail_tage || 7}"></div>
+        <div><label for="wmStunde">Uhrzeit (Wiener Zeit)</label><select id="wmStunde">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${e.wochenmail_stunde === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00 Uhr</option>`).join('')}</select></div>
+      </div>
+      <p class="klein">Zuletzt verschickt: ${e.wochenmail_zuletzt ? esc(datumText(e.wochenmail_zuletzt)) : 'noch nie'}</p>
+      <p><button type="submit">Speichern</button></p></form></div>
+    <p class="klein">Damit der Versand funktioniert, müssen die Edge Function „wochenmail“ und der Zeitplan eingerichtet sein (siehe EINRICHTUNG.md, Schritt 4c).</p>`;
+  $('#fWm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!admin) return nurAnsicht();
+    try {
+      await q(sb.from('einstellungen').update({ wochenmail_aktiv: $('#wmAktiv').checked, wochenmail_tag: Number($('#wmTag').value), wochenmail_stunde: Number($('#wmStunde').value), wochenmail_tage: Math.min(31, Math.max(1, Number($('#wmTage').value) || 7)) }).eq('id', 1));
+      toast($('#wmAktiv').checked ? `Gespeichert: jeden ${WOCHENTAGE[Number($('#wmTag').value) - 1]} um ${$('#wmStunde').value}:00 Uhr, die nächsten ${$('#wmTage').value} Tage` : 'Gespeichert: Wochen-Mail ist ausgeschaltet');
+    } catch (err) { fehler(err); }
+  };
 }
 
 // ------------------------------------------------------------------ Start (Dashboard)
