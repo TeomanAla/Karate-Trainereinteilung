@@ -114,3 +114,5 @@ tr.inaktiv td { opacity: .55; }
 .modal-inhalt { padding: 0 1rem 1rem; }
 a.btn.klein-btn { padding: .3rem .65rem; font-size: .85rem; }
 .eingeklappt-namen { margin-top: .3rem; }
+.trainer-haken { max-height: 14rem; overflow-y: auto; border: 1px solid var(--linie); border-radius: 8px; padding: .4rem .6rem; }
+details.karte summary { cursor: pointer; }

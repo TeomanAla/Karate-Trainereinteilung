@@ -911,37 +911,86 @@ async function seitePlanung() {
 }
 
 // ------------------------------------------------------------------ Archiv
+// Trainer:innen fürs Archiv: auch inaktive (gekennzeichnet)
+const archivTrainer = () => S.profile.filter((p) => p.roles.includes('trainer'))
+  .sort((a, b) => (b.aktiv !== false) - (a.aktiv !== false) || a.username.localeCompare(b.username, 'de'));
+const trainerHaken = (feld) => `<div class="trainer-haken">${archivTrainer().map((p) => `<label class="check"><input type="checkbox" name="${feld}" value="${p.id}">${esc(p.username)}${p.aktiv === false ? ' <span class="klein">(inaktiv)</span>' : ''}</label>`).join('') || '<span class="leer">keine Trainer:innen</span>'}</div>`;
+
 async function seiteArchiv() {
   main().innerHTML = '<h1>Archiv</h1><p class="laden">Lädt …</p>';
   await ladeProfile();
   await ladeKlassen();
   const admin = istAdmin();
   const ueber = admin && S.me.archive_override;
-  const termine = await ladeTermine(true, false);
+  const zeigeEdit = ueber || istBeob();
+  const [v, b] = zeitraumGrenzen();
+  const gestern = iso(plusTage(new Date(), -1));
+  const bisEv = iso(b) < gestern ? iso(b) : gestern;
+  const [termine, evs] = await Promise.all([
+    ladeTermine(true, false),
+    iso(v) <= bisEv ? q(sb.from('events').select('*, event_registrations(user_id)').gte('date', iso(v)).lte('date', bisEv).order('date')) : [],
+  ]).then(([t, e]) => [t, e.filter((ev) => ev.date && ev.date >= iso(v) && ev.date <= bisEv)]);
   let html = '<h1>Archiv</h1>';
   if (admin || istBeob()) {
     html += `<label class="schalter"><input type="checkbox" id="archUeber" ${S.me.archive_override && admin ? 'checked' : ''}>
       <span><b>Überschreiben</b> – Archiv bearbeiten</span></label>`;
-    if (ueber || istBeob()) html += `<p><button id="archNeu">+ Vergangenes Training hinzufügen</button></p><div id="archForm"></div>`;
+    if (zeigeEdit) html += `<p><button id="archNeu">+ Vergangenes Training hinzufügen</button>
+      <button id="archEvNeu">+ Vergangene Veranstaltung erfassen</button></p><div id="archForm"></div>`;
   } else html += '<p class="hinweis">Das Archiv kann nur von Admins bearbeitet werden.</p>';
+  if (admin) html += `<details class="karte" id="archCsv"><summary><b>Export / Import (CSV)</b></summary>
+      <h3>Export</h3>
+      <div class="zeile"><label class="check" style="margin:0">Von <input type="date" id="exVon" value="${new Date().getFullYear()}-01-01" style="width:auto;margin-left:.4rem"></label>
+        <label class="check" style="margin:0">Bis <input type="date" id="exBis" value="${heute()}" style="width:auto;margin-left:.4rem"></label>
+        <button class="klein-btn" id="exLos">CSV herunterladen</button></div>
+      <p class="klein">Enthält alle archivierten Trainings und vergangenen Veranstaltungen im Zeitraum, eine Zeile pro eingeteilter Person. Öffnet sich direkt in Excel.</p>
+      <h3>Import</h3>
+      <p class="klein">Eine CSV-Datei im selben Aufbau wie beim Export einlesen (z. B. eine bearbeitete Export-Datei oder Daten aus einer alten Liste).
+        Bereits vorhandene Trainings (gleiches Datum, gleiche Startzeit, gleicher Ort) und Veranstaltungen (gleicher Name, gleiches Datum) werden ergänzt, nicht doppelt angelegt.
+        Trainer:innen werden über den Benutzernamen gefunden. Dafür muss „Überschreiben“ eingeschaltet sein.</p>
+      <div class="zeile"><input type="file" id="imDatei" accept=".csv,text/csv" style="flex:1"><button class="klein-btn" id="imLos">Importieren</button></div>
+      <div id="imErgebnis"></div></details>`;
   html += zeitraumHtml();
-  if (!termine.length) html += '<p class="leer">Keine archivierten Trainings in diesem Zeitraum.</p>';
+  if (!termine.length && !evs.length) html += '<p class="leer">Keine archivierten Trainings oder Veranstaltungen in diesem Zeitraum.</p>';
   termine.forEach((s) => {
     const ein = s.assignments.map((a) => a.user_id);
     const offen = S.offen.has('a' + s.id);
-    const zeigeEdit = ueber || istBeob();
-    html += `<div class="karte termin" data-id="${s.id}"><div class="zeile"><div class="wachsen">
-      <div class="datum">${esc(terminText(s))}</div><div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div></div>
+    html += `<div class="karte termin ${s.abgesagt ? 'abgesagt' : ''}" data-id="${s.id}"><div class="zeile"><div class="wachsen">
+      <div class="datum">${esc(terminText(s))}${s.abgesagt ? ' <span class="chip nein">abgesagt</span>' : ''}</div>
+      <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div>
+      ${offen ? '' : `<div class="eingeklappt-namen">${trainerChips(s)}</div>`}
+      ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div>
       <span class="chip">${ein.length} eingeteilt</span></div>`;
     if (offen) {
       const ass = (u) => s.assignments.find((a) => a.user_id === u) || {};
       html += '<div class="details">' + (ein.length ? ein.map((u) => `<div class="zeile"><span class="wachsen">${esc(name(u))}
-        <span class="klein">· ${esc(klasse(ass(u).klasse) ? klasse(ass(u).klasse).name : 'ohne Trainerklasse')} · ${ass(u).betrag == null ? 'kein Betrag' : euro(ass(u).betrag)}</span></span>
+        <span class="klein">· ${esc(klasse(ass(u).klasse) ? klasse(ass(u).klasse).name : 'ohne Trainerklasse')} · ${ass(u).betrag == null ? 'kein Betrag' : euro(ass(u).betrag)}${ass(u).gruppe ? ' · ' + esc(ass(u).gruppe) : ''}</span></span>
         ${zeigeEdit ? `<button class="zweit klein-btn" data-raus="${u}">Austragen</button>` : ''}</div>`).join('') : '<p class="leer">Niemand eingeteilt.</p>');
       if (zeigeEdit) {
         html += `<label>Trainer:in eintragen</label><select data-rein><option value="">– auswählen –</option>
-          ${trainerListe().filter((p) => !ein.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.username)}</option>`).join('')}</select>
+          ${archivTrainer().filter((p) => !ein.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.username)}${p.aktiv === false ? ' (inaktiv)' : ''}</option>`).join('')}</select>
           <p><button class="zweit klein-btn" data-loeschen>Termin aus dem Archiv löschen</button></p>`;
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+  });
+  if (evs.length) html += '<h2>Vergangene Veranstaltungen</h2>';
+  evs.forEach((ev) => {
+    const ang = ev.event_registrations.map((r) => r.user_id);
+    const offen = S.offen.has('e' + ev.id);
+    html += `<div class="karte termin" data-ev="${ev.id}"><div class="zeile"><div class="wachsen">
+      <div class="datum">🏆 ${esc(ev.name)}</div>
+      <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') : ''}${ev.location ? ' · ' + esc(ev.location) : ''} · ${euro(ev.prae)}</div>
+      ${offen ? '' : `<div class="eingeklappt-namen">${ang.length ? ang.map((u) => `<span class="chip ${u === S.me.id ? 'ich-orange' : ''}">${esc(name(u))}</span>`).join('') : '<span class="leer">niemand</span>'}</div>`}</div>
+      <span class="chip">${ang.length} dabei</span></div>`;
+    if (offen) {
+      html += '<div class="details">' + (ang.length ? ang.map((u) => `<div class="zeile"><span class="wachsen">${esc(name(u))}</span>
+        ${zeigeEdit ? `<button class="zweit klein-btn" data-evraus="${u}">Entfernen</button>` : ''}</div>`).join('') : '<p class="leer">Niemand erfasst.</p>');
+      if (ev.info) html += `<p class="klein" style="white-space:pre-wrap">${esc(ev.info)}</p>`;
+      if (zeigeEdit) {
+        html += `<label>Trainer:in hinzufügen</label><select data-evrein><option value="">– auswählen –</option>
+          ${archivTrainer().filter((p) => !ang.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.username)}${p.aktiv === false ? ' (inaktiv)' : ''}</option>`).join('')}</select>
+          <p><button class="zweit klein-btn" data-evloeschen>Veranstaltung löschen</button></p>`;
       }
       html += '</div>';
     }
@@ -949,12 +998,13 @@ async function seiteArchiv() {
   });
   main().innerHTML = html;
   zeitraumBinden(seiteArchiv);
+
+  // --- Vergangenes Training
   const neu = $('#archNeu');
   if (neu) neu.onclick = async () => {
     const gruppen = await q(sb.from('groups').select('*').order('name'));
     const vorlagen = await q(sb.from('trainings').select('*, orte(name), training_groups(group_id)').order('weekday').order('start_time'));
     const orte = await q(sb.from('orte').select('*').order('name'));
-    const gestern = iso(plusTage(new Date(), -1));
     $('#archForm').innerHTML = `<div class="karte"><form id="fArch"><h2 style="margin-top:0">Vergangenes Training hinzufügen</h2>
       ${vorlagen.length ? `<label for="arVorlage">Werte aus einem bestehenden Training übernehmen (optional)</label>
         <select id="arVorlage"><option value="">– keine Vorlage –</option>${vorlagen.map((t) => `<option value="${t.id}">${WOCHENTAGE[t.weekday - 1]} ${zeit(t.start_time)}–${zeit(t.end_time)} · ${esc(t.orte?.name || '')}</option>`).join('')}</select>` : ''}
@@ -967,8 +1017,9 @@ async function seiteArchiv() {
         ${orte.map((o) => `<option value="${esc(o.name)}">${esc(o.name)}</option>`).join('')}</select>
       <label>Welche Gruppe(n) haben trainiert?</label>
       <div>${gruppen.map((g) => `<label class="check"><input type="checkbox" name="arGr" value="${g.id}">${esc(g.name)}</label>`).join('') || '<span class="leer">keine Gruppen angelegt</span>'}</div>
-      <p class="klein">Der PRAE-Betrag ergibt sich aus der Trainerklasse der eingetragenen Trainer:innen.</p>
-      <p class="klein">Nach dem Speichern springt die Ansicht zum gewählten Datum. Dort trägst du die Trainer:innen ein.</p>
+      <label>Welche Trainer:innen waren dabei?</label>
+      ${trainerHaken('arTr')}
+      <p class="klein">Der PRAE-Betrag ergibt sich aus der aktuellen Trainerklasse der eingetragenen Trainer:innen.</p>
       <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="arAbbr">Abbrechen</button></p></form></div>`;
     $('#arAbbr').onclick = () => { $('#archForm').innerHTML = ''; };
     const vs = $('#arVorlage');
@@ -978,7 +1029,6 @@ async function seiteArchiv() {
       $('#arVon').value = zeit(t.start_time); $('#arBis').value = zeit(t.end_time); $('#arOrt').value = t.orte?.name || '';
       const gew = t.training_groups.map((x) => x.group_id);
       $$('input[name=arGr]').forEach((cb) => { cb.checked = gew.includes(cb.value); });
-      // Datum auf den letzten passenden Wochentag setzen
       let d = plusTage(new Date(), -1);
       while (((d.getDay() + 6) % 7) + 1 !== t.weekday) d = plusTage(d, -1);
       $('#arDatum').value = iso(d);
@@ -990,7 +1040,7 @@ async function seiteArchiv() {
       try {
         const id = await q(sb.rpc('archiv_termin_anlegen', {
           p_date: datum, p_start: $('#arVon').value, p_end: $('#arBis').value, p_location: $('#arOrt').value,
-          p_groups: $$('input[name=arGr]:checked').map((x) => x.value),
+          p_groups: $$('input[name=arGr]:checked').map((x) => x.value), p_trainer: $$('input[name=arTr]:checked').map((x) => x.value),
         }));
         toast('Training im Archiv angelegt');
         S.zeitraum.anker = vonIso(datum); S.offen.add('a' + id);
@@ -999,12 +1049,75 @@ async function seiteArchiv() {
     };
     $('#archForm').scrollIntoView({ behavior: 'smooth' });
   };
+
+  // --- Vergangene Veranstaltung
+  const evNeu = $('#archEvNeu');
+  if (evNeu) evNeu.onclick = async () => {
+    const orte = await q(sb.from('orte').select('name').order('name'));
+    $('#archForm').innerHTML = `<div class="karte"><form id="fArchEv"><h2 style="margin-top:0">Vergangene Veranstaltung erfassen</h2>
+      <label for="aeName">Name der Veranstaltung *</label><input id="aeName" required>
+      <div class="raster">
+        <div><label for="aePrae">PRAE in Euro *</label><input id="aePrae" type="number" min="0" step="0.01" required></div>
+        <div><label for="aeDatum">Datum *</label><input id="aeDatum" type="date" required max="${heute()}" value="${gestern}"></div>
+        <div><label for="aeVon">Uhrzeit von</label><input id="aeVon" type="time"></div>
+        <div><label for="aeBis">Uhrzeit bis</label><input id="aeBis" type="time"></div>
+      </div>
+      <label for="aeOrt">Ort</label><input id="aeOrt" list="aeOrte"><datalist id="aeOrte">${orte.map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
+      <label for="aeInfo">Infos</label><textarea id="aeInfo" rows="2"></textarea>
+      <label>Welche Trainer:innen waren dabei?</label>
+      ${trainerHaken('aeTr')}
+      <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="aeAbbr">Abbrechen</button></p></form></div>`;
+    $('#aeAbbr').onclick = () => { $('#archForm').innerHTML = ''; };
+    $('#fArchEv').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!ueber) return nurAnsicht();
+      const datum = $('#aeDatum').value;
+      try {
+        const id = await q(sb.rpc('archiv_veranstaltung_anlegen', {
+          p_name: $('#aeName').value, p_prae: Number($('#aePrae').value), p_date: datum,
+          p_start: $('#aeVon').value || null, p_end: $('#aeBis').value || null, p_location: $('#aeOrt').value, p_info: $('#aeInfo').value,
+          p_trainer: $$('input[name=aeTr]:checked').map((x) => x.value),
+        }));
+        toast('Veranstaltung im Archiv erfasst');
+        S.zeitraum.anker = vonIso(datum); S.offen.add('e' + id);
+        seiteArchiv();
+      } catch (err) { fehler(err); }
+    };
+    $('#archForm').scrollIntoView({ behavior: 'smooth' });
+  };
+
+  // --- Export / Import
+  if ($('#exLos')) {
+    $('#exLos').onclick = async () => {
+      const von = $('#exVon').value, bis = $('#exBis').value;
+      if (!von || !bis || bis < von) return toast('Bitte einen gültigen Zeitraum wählen.');
+      try { await archivExport(von, bis); } catch (err) { fehler(err); }
+    };
+    $('#imLos').onclick = async () => {
+      if (!ueber) return toast('Für den Import zuerst „Überschreiben“ einschalten.');
+      const datei = $('#imDatei').files[0];
+      if (!datei) return toast('Bitte eine CSV-Datei auswählen.');
+      const erg = $('#imErgebnis');
+      try {
+        const zeilen = csvZuZeilen(await datei.text());
+        if (!zeilen.length) throw new Error('Die Datei enthält keine Datenzeilen.');
+        if (!confirm(`${zeilen.length} Zeilen importieren?`)) return;
+        erg.innerHTML = '<p class="laden">Wird importiert …</p>';
+        const r = await q(sb.rpc('archiv_import', { p_zeilen: zeilen }));
+        erg.innerHTML = `<div class="hinweis">Import fertig: ${r.trainings} Training(s) und ${r.veranstaltungen} Veranstaltung(en) neu angelegt,
+          ${r.einteilungen} Einteilung(en) eingetragen${r.schon_vorhanden ? `, ${r.schon_vorhanden} waren schon vorhanden` : ''}.</div>
+          ${r.unbekannt.length ? `<div class="warnung">Diese Namen wurden nicht gefunden und daher nicht eingetragen: ${r.unbekannt.map(esc).join(', ')}.
+            Sie müssen genau dem Benutzernamen in der App entsprechen.</div>` : ''}`;
+      } catch (err) { erg.innerHTML = `<p class="fehler">${esc(err.message || err)}</p>`; }
+    };
+  }
+
   const au = $('#archUeber');
   if (au) au.onchange = async () => {
     if (!admin) { au.checked = !au.checked; return nurAnsicht(); }
     try { await q(sb.rpc('setze_ueberschreiben', { art: 'archiv', wert: au.checked })); S.me.archive_override = au.checked; seiteArchiv(); } catch (e) { fehler(e); }
   };
-  $$('.termin').forEach((k) => {
+  $$('.termin[data-id]').forEach((k) => {
     const id = k.dataset.id;
     k.addEventListener('click', (e) => {
       if (e.target.closest('.details')) return;
@@ -1026,6 +1139,136 @@ async function seiteArchiv() {
       if (!ueber) return nurAnsicht();
       if (!confirm('Diesen Termin endgültig aus dem Archiv löschen? Das kann nicht rückgängig gemacht werden.')) return;
       try { await q(sb.from('sessions').delete().eq('id', id)); seiteArchiv(); } catch (e) { fehler(e); }
+    };
+  });
+  $$('.termin[data-ev]').forEach((k) => {
+    const id = k.dataset.ev;
+    k.addEventListener('click', (e) => {
+      if (e.target.closest('.details')) return;
+      S.offen.has('e' + id) ? S.offen.delete('e' + id) : S.offen.add('e' + id);
+      seiteArchiv();
+    });
+    const sel = $('[data-evrein]', k);
+    if (sel) sel.onchange = async () => {
+      if (!sel.value) return;
+      if (!ueber) { sel.value = ''; return nurAnsicht(); }
+      try { await q(sb.from('event_registrations').insert({ event_id: id, user_id: sel.value })); seiteArchiv(); } catch (e) { fehler(e); }
+    };
+    $$('[data-evraus]', k).forEach((b) => b.onclick = async () => {
+      if (!ueber) return nurAnsicht();
+      try { await q(sb.from('event_registrations').delete().eq('event_id', id).eq('user_id', b.dataset.evraus)); seiteArchiv(); } catch (e) { fehler(e); }
+    });
+    const del = $('[data-evloeschen]', k);
+    if (del) del.onclick = async () => {
+      if (!ueber) return nurAnsicht();
+      if (!confirm('Diese Veranstaltung endgültig löschen? Das kann nicht rückgängig gemacht werden.')) return;
+      try { await q(sb.from('events').delete().eq('id', id)); seiteArchiv(); } catch (e) { fehler(e); }
+    };
+  });
+}
+
+// ------------------------------------------------------------------ CSV Export / Import (Archiv)
+const CSV_SPALTEN = ['Typ', 'Datum', 'Von', 'Bis', 'Ort', 'Gruppen', 'Bezeichnung', 'Trainer:in', 'Für Gruppe', 'Trainerklasse', 'Betrag', 'Abgesagt', 'Notiz'];
+const csvFeld = (v) => { const t = String(v ?? ''); return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+const zahlDE = (n) => (n == null || n === '' ? '' : Number(n).toFixed(2).replace('.', ','));
+
+async function alleSeiten(abfrage) {   // mehr als 1000 Zeilen seitenweise laden
+  const alle = [];
+  for (let ab = 0; ; ab += 1000) {
+    const teil = await q(abfrage().range(ab, ab + 999));
+    alle.push(...teil);
+    if (teil.length < 1000) return alle;
+  }
+}
+
+async function archivExport(von, bis) {
+  const [termine, evs] = await Promise.all([
+    alleSeiten(() => sb.from('sessions').select('*, assignments(user_id, klasse, betrag, gruppe)').eq('archived', true)
+      .gte('date', von).lte('date', bis).order('date').order('start_time')),
+    alleSeiten(() => sb.from('events').select('*, event_registrations(user_id)').gte('date', von).lte('date', bis)
+      .lt('date', heute()).order('date')),
+  ]).then(([t, e]) => [t, e.filter((ev) => ev.date && ev.date >= von && ev.date <= bis && ev.date < heute())]);
+  const zeilen = [CSV_SPALTEN];
+  const datum = (d) => datumText(d, false);
+  termine.forEach((s) => {
+    const basis = ['Training', datum(s.date), zeit(s.start_time), zeit(s.end_time), s.location, s.group_names.join(' | '), ''];
+    const ende = [s.abgesagt ? 'ja' : 'nein', s.notiz || ''];
+    if (!s.assignments.length) zeilen.push([...basis, '', '', '', '', ...ende]);
+    s.assignments.forEach((a) => zeilen.push([...basis, name(a.user_id), a.gruppe || '', klasse(a.klasse)?.name || '', zahlDE(a.betrag), ...ende]));
+  });
+  evs.forEach((ev) => {
+    const basis = ['Veranstaltung', datum(ev.date), zeit(ev.start_time), zeit(ev.end_time), ev.location || '', '', ev.name];
+    const ende = ['nein', ev.info || ''];
+    if (!ev.event_registrations.length) zeilen.push([...basis, '', '', '', zahlDE(ev.prae), ...ende]);
+    ev.event_registrations.forEach((r) => zeilen.push([...basis, name(r.user_id), '', '', zahlDE(ev.prae), ...ende]));
+  });
+  const text = '﻿' + zeilen.map((z) => z.map(csvFeld).join(';')).join('\r\n') + '\r\n';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  a.download = `Archiv_${von}_bis_${bis}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast(`${zeilen.length - 1} Zeilen exportiert`);
+}
+
+// CSV-Text -> Zeilen für archiv_import
+function csvParsen(text) {
+  text = text.replace(/^﻿/, '');
+  const erste = text.split(/\r?\n/)[0] || '';
+  const trenner = (erste.match(/;/g) || []).length >= (erste.match(/,/g) || []).length ? ';' : ',';
+  const zeilen = []; let zeile = [], feld = '', inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) {
+      if (c === '"' && text[i + 1] === '"') { feld += '"'; i++; } else if (c === '"') inQ = false; else feld += c;
+    } else if (c === '"') inQ = true;
+    else if (c === trenner) { zeile.push(feld); feld = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      zeile.push(feld); feld = '';
+      if (zeile.some((x) => x.trim() !== '')) zeilen.push(zeile);
+      zeile = [];
+    } else feld += c;
+  }
+  zeile.push(feld);
+  if (zeile.some((x) => x.trim() !== '')) zeilen.push(zeile);
+  return zeilen;
+}
+function csvZuZeilen(text) {
+  const roh = csvParsen(text);
+  if (roh.length < 2) return [];
+  const kopf = roh[0].map((h) => h.trim().toLowerCase());
+  const spalte = (...namen) => kopf.findIndex((h) => namen.includes(h));
+  const idx = {
+    typ: spalte('typ'), datum: spalte('datum'), von: spalte('von'), bis: spalte('bis'), ort: spalte('ort'),
+    gruppen: spalte('gruppen'), bezeichnung: spalte('bezeichnung', 'name'), trainer: spalte('trainer:in', 'trainer', 'trainerin'),
+    gruppe: spalte('für gruppe', 'fuer gruppe', 'gruppe'), betrag: spalte('betrag', 'prae'), abgesagt: spalte('abgesagt'), notiz: spalte('notiz', 'infos', 'info'),
+  };
+  if (idx.datum < 0) throw new Error('In der ersten Zeile fehlt die Spalte „Datum“.');
+  const wert = (z, i) => (i >= 0 ? (z[i] || '').trim() : '');
+  const datumIso = (t, nr) => {
+    let m = t.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) return t;
+    throw new Error(`Zeile ${nr}: Datum „${t}“ nicht lesbar (erwartet TT.MM.JJJJ).`);
+  };
+  const zeitOk = (t, nr) => {
+    if (!t) return '';
+    const m = t.match(/^(\d{1,2}):(\d{2})/);
+    if (!m) throw new Error(`Zeile ${nr}: Uhrzeit „${t}“ nicht lesbar (erwartet HH:MM).`);
+    return `${m[1].padStart(2, '0')}:${m[2]}`;
+  };
+  return roh.slice(1).map((z, i) => {
+    const nr = i + 2;
+    const betrag = wert(z, idx.betrag).replace(/[€\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '');
+    if (betrag && isNaN(Number(betrag.replace(',', '.')))) throw new Error(`Zeile ${nr}: Betrag „${wert(z, idx.betrag)}“ ist keine Zahl.`);
+    return {
+      typ: wert(z, idx.typ) || 'Training', datum: datumIso(wert(z, idx.datum), nr),
+      von: zeitOk(wert(z, idx.von), nr), bis: zeitOk(wert(z, idx.bis), nr), ort: wert(z, idx.ort),
+      gruppen: wert(z, idx.gruppen).split(/\s*[|,]\s*/).filter(Boolean), bezeichnung: wert(z, idx.bezeichnung),
+      trainer: wert(z, idx.trainer), gruppe: wert(z, idx.gruppe), betrag,
+      abgesagt: /^(ja|j|x|true|1)$/i.test(wert(z, idx.abgesagt)), notiz: wert(z, idx.notiz),
     };
   });
 }

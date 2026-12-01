@@ -189,8 +189,23 @@
 </ul>
 <h3>Archiv bearbeiten</h3>
 <p>Im Archiv den Schalter <b>„Überschreiben“</b> einschalten. Dann kannst du Einteilungen ändern oder Termine löschen. Danach am besten wieder ausschalten.</p>
-<p>Mit <b>„+ Vergangenes Training hinzufügen“</b> trägst du nachträglich ein Training ein, das nicht im Plan war.
-  Datum, Uhrzeit, Ort und Gruppen kannst du aus einem bestehenden Training übernehmen. Nach dem Speichern springt die Ansicht zu diesem Tag. Dort trägst du die Trainer:innen ein.</p>
+<ul>
+  <li><b>„+ Vergangenes Training hinzufügen“</b>: trägt nachträglich ein Training ein, das nicht im Plan war. Datum, Uhrzeit, Ort und Gruppen kannst du aus einem bestehenden Training übernehmen.
+    Die Trainer:innen hakst du gleich im selben Formular an. Auch inaktive Personen stehen zur Auswahl.</li>
+  <li><b>„+ Vergangene Veranstaltung erfassen“</b>: Name, PRAE, Datum (Pflicht), Uhrzeit, Ort und Infos (optional) sowie die Trainer:innen, die dabei waren.
+    Vergangene Veranstaltungen erscheinen im Archiv unter den Trainings. Dort kannst du Personen ergänzen oder entfernen.</li>
+</ul>
+<h3>Archiv exportieren und importieren (CSV)</h3>
+<ul>
+  <li>Im Archiv unter <b>„Export / Import (CSV)“</b>, nur für Admins.</li>
+  <li><b>Export:</b> Zeitraum wählen → „CSV herunterladen“. Die Datei öffnet sich direkt in Excel. Sie enthält eine Zeile pro eingeteilter Person mit
+    Typ, Datum, Von, Bis, Ort, Gruppen, Bezeichnung, Trainer:in, Für Gruppe, Trainerklasse, Betrag, Abgesagt und Notiz.</li>
+  <li><b>Import:</b> „Überschreiben“ einschalten, eine CSV-Datei im selben Aufbau auswählen → „Importieren“.
+    Datum als TT.MM.JJJJ, Uhrzeit als HH:MM, mehrere Gruppen mit „|“ getrennt. Bei Typ steht „Training“ oder „Veranstaltung“.</li>
+  <li>Bereits vorhandene Trainings (gleiches Datum, gleiche Startzeit, gleicher Ort) und Veranstaltungen (gleicher Name, gleiches Datum) werden ergänzt, nicht doppelt angelegt.
+    Trainer:innen werden über den Benutzernamen gefunden. Namen, die es nicht gibt, zeigt die App nach dem Import an.</li>
+  <li>Ist bei einem Training ein Betrag angegeben, wird er übernommen. Sonst gilt der Satz der aktuellen Trainerklasse.</li>
+</ul>
 
 <h2 id="beobachter">Für Beobachter:innen</h2>
 <p>Du siehst alle Seiten und kannst alle Auswahllisten öffnen, aber nichts ändern. Jeder Änderungsversuch wird mit einem Hinweis abgelehnt.</p>
