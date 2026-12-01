@@ -659,7 +659,7 @@ async function seiteVeranstaltungen(bearbeiteId) {
   const planer = hat('planer');
   const zeigePlaner = planer || istBeob();
   await ladeProfile();
-  const evs = await q(sb.from('events').select('*, event_registrations(user_id)').order('date', { ascending: true, nullsFirst: false }));
+  const evs = await q(sb.from('events').select('*, event_registrations(user_id)').eq('archived', false).order('date', { ascending: true, nullsFirst: false }));
   const orteVorschlag = zeigePlaner ? await q(sb.from('orte').select('name').order('name')) : [];
   const h = heute();
   let html = '<h1>Veranstaltungen</h1>';
@@ -1008,11 +1008,10 @@ async function seiteArchiv() {
   const zeigeEdit = ueber || istBeob();
   const [v, b] = zeitraumGrenzen();
   const gestern = iso(plusTage(new Date(), -1));
-  const bisEv = iso(b) < gestern ? iso(b) : gestern;
   const [termine, evs] = await Promise.all([
     ladeTermine(true, false),
-    iso(v) <= bisEv ? q(sb.from('events').select('*, event_registrations(user_id)').gte('date', iso(v)).lte('date', bisEv).order('date')) : [],
-  ]).then(([t, e]) => [t, e.filter((ev) => ev.date && ev.date >= iso(v) && ev.date <= bisEv)]);
+    q(sb.from('events').select('*, event_registrations(user_id)').eq('archived', true).gte('date', iso(v)).lte('date', iso(b)).order('date')),
+  ]);
   let html = '<h1>Archiv</h1>';
   if (admin || istBeob()) {
     html += `<label class="schalter"><input type="checkbox" id="archUeber" ${S.me.archive_override && admin ? 'checked' : ''}>
@@ -1291,9 +1290,9 @@ async function archivExport(von, bis) {
   const [termine, evs] = await Promise.all([
     alleSeiten(() => sb.from('sessions').select('*, assignments(user_id, klasse, betrag, gruppe)').eq('archived', true)
       .gte('date', von).lte('date', bis).order('date').order('start_time')),
-    alleSeiten(() => sb.from('events').select('*, event_registrations(user_id)').gte('date', von).lte('date', bis)
-      .lt('date', heute()).order('date')),
-  ]).then(([t, e]) => [t, e.filter((ev) => ev.date && ev.date >= von && ev.date <= bis && ev.date < heute())]);
+    alleSeiten(() => sb.from('events').select('*, event_registrations(user_id)').eq('archived', true)
+      .gte('date', von).lte('date', bis).order('date')),
+  ]);
   const zeilen = [CSV_SPALTEN];
   const datum = (d) => datumText(d, false);
   termine.forEach((s) => {
