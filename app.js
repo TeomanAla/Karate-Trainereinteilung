@@ -792,11 +792,16 @@ async function seitePrae() {
       <p><button id="praeLos">PDF erstellen</button></p>
       <div id="praeErgebnis"></div>
     </div>
-    <p class="hinweis">Die Daten werden aus deinem Profil ausgelesen. Wenn diese leer sind, dann werden diese Felder leer gelassen,
-      können aber im PDF selbst eingetragen werden.<br>
-      Gezählt werden alle Trainings, bei denen du im gewählten Monat eingeteilt warst (aus dem Archiv und bereits vergangene Termine der laufenden Woche),
-      sowie alle Veranstaltungen, für die du in diesem Monat angemeldet bist.<br>
-      Das PDF wird nirgends gespeichert: Der Download wird nur einmal angeboten und verschwindet, sobald du woanders hinklickst.</p>`;
+    <div class="hinweis"><b>So entsteht deine PRAE</b>
+      <ul class="liste">
+        <li><b>Trainings:</b> Gezählt werden alle Trainings im gewählten Monat, bei denen du eingeteilt warst, jeweils mit dem Betrag deiner Trainerklasse. Abgesagte Trainings zählen nicht.</li>
+        <li><b>Veranstaltungen:</b> Dazu kommen alle Veranstaltungen im gewählten Monat, bei denen du angemeldet warst.</li>
+        <li><b>Deine Angaben:</b> Name, Adresse, Sozialversicherungsnummer und die übrigen Angaben kommen aus deinem <a href="#profil">Profil</a>.
+          Was dort fehlt, bleibt im PDF leer. Du kannst es direkt im PDF ausfüllen (hellblaue Felder). IBAN und BIC trägst du immer im PDF ein.</li>
+        <li><b>Verein:</b> Als Verein ist „${esc(VEREIN)}“ eingetragen.</li>
+        <li><b>Unterschrift:</b> Das Formular musst du noch selbst unterschreiben.</li>
+      </ul></div>
+    <p class="warnung">⚠️ <b>Gleich speichern!</b> Das PDF wird nirgends gespeichert. Der Download wird nur einmal angeboten und verschwindet, sobald du woanders hintippst.</p>`;
   $('#praeLos').onclick = async (e) => {
     e.stopPropagation();
     praeLinkEntfernen();
