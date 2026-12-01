@@ -165,7 +165,7 @@
     });
     summe = Math.round(summe * 100) / 100;
     schreibe(euro(summe), FELD.summe, { mitte: true, fett: true });
-    schreibe(inWorten(summe), FELD.in_worten);
+    schreibe(inWorten(summe), FELD.in_worten, { mitte: true });
 
     // Bestätigungen
     auswahl('nebenberuf', ['ja', 'nein'], p.nebenberuf);
