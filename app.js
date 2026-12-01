@@ -338,15 +338,15 @@ async function seiteEinteilung() {
   let html = '<h1>Einteilung</h1>' + zeitraumHtml();
   if (!termine.length) html += '<p class="leer">Keine Trainings in diesem Zeitraum.</p>';
   else {
-    html += `<div class="tabelle-scroll"><table class="einteilung"><thead><tr><th>Datum</th><th>Tag</th><th>Uhrzeit</th><th>Ort</th><th>Gruppen</th><th>Trainer:innen</th></tr></thead><tbody>
+    html += `<div class="tabelle-scroll"><table class="einteilung"><thead><tr><th>Datum</th><th>Tag</th><th>Uhrzeit</th><th>Trainer:innen</th><th>Ort</th><th>Gruppen</th></tr></thead><tbody>
       ${termine.map((s) => {
         const d = vonIso(s.date);
         return `<tr class="${s.abgesagt ? 'abgesagt' : ''} ${s.assignments.some((a) => a.user_id === S.me.id) ? 'meins' : ''}">
           <td>${esc(datumText(s.date, false))}</td><td>${WOCHENTAGE[(d.getDay() + 6) % 7]}</td>
-          <td>${zeit(s.start_time)}–${zeit(s.end_time)}</td><td>${esc(s.location)}</td>
-          <td>${esc(s.group_names.join(', ') || '–')}</td>
-          <td>${s.abgesagt ? '<span class="chip nein">abgesagt</span> ' : ''}${trainerChips(s)}
-            ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</td></tr>`;
+          <td>${zeit(s.start_time)}–${zeit(s.end_time)}</td>
+          <td class="trainer-spalte">${s.abgesagt ? '<span class="chip nein">abgesagt</span> ' : ''}${trainerChips(s)}
+            ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</td>
+          <td>${esc(s.location)}</td><td>${esc(s.group_names.join(', ') || '–')}</td></tr>`;
       }).join('')}</tbody></table></div>`;
   }
   main().innerHTML = html;
@@ -506,33 +506,64 @@ async function seitePlanen() {
 }
 
 // ------------------------------------------------------------------ Meine Verfügbarkeit
+const SPERR_TEXT = 'Du kannst deine Verfügbarkeit nicht innerhalb von 3 Tagen ändern. Schreib eine Nachricht in die WA Gruppe oder melde dich persönlich!';
+const tageBis = (datum) => Math.round((vonIso(datum) - vonIso(heute())) / 86400000);
+
 async function seiteVerfuegbarkeit() {
   const darf = istTrainer();
   main().innerHTML = '<h1>Meine Verfügbarkeit</h1><p class="laden">Lädt …</p>';
   const termine = await ladeTermine(false, true);
   const [abw, fix] = await Promise.all([ladeAbwesenheiten(true), ladeFix(true)]);
   let html = '<h1>Meine Verfügbarkeit</h1>' + zeitraumHtml();
-  html += '<p class="klein">Tippe auf „Kann“, „Vielleicht“ oder „Kann nicht“. Nochmals tippen entfernt die Angabe. Längere Abwesenheiten und fixe Absagen trägst du unter „Abwesenheiten & Absagen“ ein.</p>';
+  html += `<p class="klein">Tippe auf „Kann“, „Vielleicht“ oder „Kann nicht“. Nochmals tippen entfernt die Angabe.
+    Ändern kannst du deine Angabe bis 3 Tage vor dem Training. Längere Abwesenheiten und fixe Absagen trägst du unter „Abwesenheiten & Absagen“ ein.</p>`;
   if (!termine.length) html += '<p class="leer">Keine Trainings in diesem Zeitraum.</p>';
   termine.forEach((s) => {
     const meins = (s.availability.find((a) => a.user_id === S.me.id) || {}).status;
+    const eingeteilt = s.assignments.some((a) => a.user_id === S.me.id);
     const weg = s.abgesagt ? 'Training abgesagt' : sperre(abw, fix, S.me.id, s);
+    const gesperrt = tageBis(s.date) < 3 && (meins || eingeteilt);
+    let knoepfe;
+    if (weg) knoepfe = `<span class="chip nein">${esc(weg)}</span>`;
+    else if (gesperrt) {
+      knoepfe = `<div class="status-btns" data-id="${s.id}" data-gesperrt="1">${meins
+        ? `<button class="${meins} an" data-st="${meins}">${STATUSNAME[meins]} 🔒</button>`
+        : '<button class="an ja" data-st="">eingeteilt 🔒</button>'}</div>`;
+    } else {
+      knoepfe = `<div class="status-btns" data-id="${s.id}" ${eingeteilt ? 'data-eingeteilt="1"' : ''}>
+        ${['ja', 'vielleicht', 'nein'].map((st) => `<button class="${st} ${meins === st ? 'an' : ''}" data-st="${st}">${STATUSNAME[st]}</button>`).join('')}</div>`;
+    }
     html += `<div class="karte"><div class="zeile"><div class="wachsen">
-      <div class="datum">${esc(terminText(s))}</div>
+      <div class="datum">${esc(terminText(s))}${eingeteilt ? ' <span class="chip ich-orange">eingeteilt</span>' : ''}</div>
       <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div></div>
-      ${weg ? `<span class="chip nein">${esc(weg)}</span>` : `<div class="status-btns" data-id="${s.id}">
-        ${['ja', 'vielleicht', 'nein'].map((st) => `<button class="${st} ${meins === st ? 'an' : ''}" data-st="${st}">${STATUSNAME[st]}</button>`).join('')}</div>`}
-      </div></div>`;
+      ${knoepfe}</div></div>`;
   });
   main().innerHTML = html;
   zeitraumBinden(seiteVerfuegbarkeit);
   $$('.status-btns').forEach((g) => $$('button', g).forEach((b) => b.onclick = async () => {
     if (!darf) return nurAnsicht();
     const id = g.dataset.id, st = b.dataset.st;
+    const neu = b.classList.contains('an') ? null : st;   // nochmals tippen = Angabe entfernen
+    if (g.dataset.gesperrt) {
+      return zeigeModal('Änderung nicht mehr möglich', `<p>${esc(SPERR_TEXT)}</p><p><button data-ok>OK</button></p>`,
+        (el, zu) => { $('[data-ok]', el).onclick = () => zu(); });
+    }
+    if (g.dataset.eingeteilt) {
+      const ja = await zeigeModal('Du bist eingeteilt', `<p>Du bist bereits für dieses Training eingeteilt. Bist du dir sicher, dass du deine Verfügbarkeit ändern möchtest?</p>
+        <div class="zeile" style="margin-top:1rem"><button data-ja>Ja, trag mich aus</button><button class="zweit" data-nein>Nein, lass es so wie es ist</button></div>`,
+      (el, zu) => { $('[data-ja]', el).onclick = () => zu(true); $('[data-nein]', el).onclick = () => zu(false); });
+      if (!ja) return;
+      try {
+        await q(sb.rpc('selbst_austragen', { p_session: id, p_status: neu }));
+        toast('Du wurdest ausgetragen. Die Planer:innen wurden benachrichtigt.', 4000);
+        seiteVerfuegbarkeit();
+      } catch (e) { fehler(e); }
+      return;
+    }
     try {
-      if (b.classList.contains('an')) await q(sb.from('availability').delete().eq('session_id', id).eq('user_id', S.me.id));
-      else await q(sb.from('availability').upsert({ session_id: id, user_id: S.me.id, status: st, updated_at: new Date().toISOString() }));
-      $$('button', g).forEach((x) => x.classList.toggle('an', x === b && !b.classList.contains('an')));
+      if (neu === null) await q(sb.from('availability').delete().eq('session_id', id).eq('user_id', S.me.id));
+      else await q(sb.from('availability').upsert({ session_id: id, user_id: S.me.id, status: neu, updated_at: new Date().toISOString() }));
+      $$('button', g).forEach((x) => x.classList.toggle('an', x === b && neu !== null));
     } catch (e) { fehler(e); }
   }));
 }
@@ -1571,7 +1602,15 @@ async function benachrichtigungen() {
           <p><button data-rollen>Zu den Rollen</button></p>`, (el, zu) => { $('[data-rollen]', el).onclick = () => { location.hash = '#benutzer'; zu(); }; });
       }
     }
-    // 3) fixe Absagen bestätigen
+    // 3) Nachrichten (z. B. an Planer:innen: jemand hat sich ausgetragen)
+    const nachr = await q(sb.from('nachrichten').select('*').eq('empfaenger', S.me.id).eq('gelesen', false).order('erstellt'));
+    if (nachr.length) {
+      await zeigeModal('Nachrichten', `<ul class="liste">${nachr.map((n) => `<li><span class="klein">${esc(new Date(n.erstellt).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}</span><br>${esc(n.text)}</li>`).join('')}</ul>
+        ${darfPlanen() ? '<p><button data-planen>Zu „Einteilung planen“</button></p>' : ''}`,
+      (el, zu) => { const b = $('[data-planen]', el); if (b) b.onclick = () => { location.hash = '#planen'; zu(); }; });
+      await q(sb.from('nachrichten').update({ gelesen: true }).in('id', nachr.map((n) => n.id)));
+    }
+    // 4) fixe Absagen bestätigen
     if (istTrainer()) {
       const fix = await ladeFix(true);
       if (fix.some((f) => !fixGueltig(f))) {
