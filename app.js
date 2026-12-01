@@ -18,6 +18,7 @@ const S = {
 
 const ROLLEN = [
   ['trainer', 'Trainer:in'], ['planer', 'Planer:in'], ['admin', 'Admin'], ['beobachter', 'Beobachter:in'],
+  ['abrechnung', 'Abrechnung'],
 ];
 const ROLLENNAME = Object.fromEntries(ROLLEN);
 const WOCHENTAGE = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
@@ -80,6 +81,18 @@ const istTrainer = () => hat('trainer');
 const darfPlanen = () => hat('planer') || hat('admin');
 const istAdmin = () => hat('admin');
 const istBeob = () => hat('beobachter');
+const istAbrechnung = () => hat('abrechnung');
+// Abrechnung: Schalter „Veranstaltungen bearbeiten“ (gilt für Veranstaltungen und Archiv)
+const veranstaltungsSchalter = (id) => `<label class="schalter"><input type="checkbox" id="${id}" ${S.me.events_override ? 'checked' : ''}>
+  <span><b>Veranstaltungen bearbeiten</b> – zukünftige und vergangene Veranstaltungen ändern</span></label>`;
+function bindeVeranstaltungsSchalter(id, neuLaden) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.onchange = async () => {
+    try { await q(sb.rpc('setze_ueberschreiben', { art: 'veranstaltungen', wert: el.checked })); S.me.events_override = el.checked; neuLaden(); }
+    catch (e) { el.checked = !el.checked; fehler(e); }
+  };
+}
 const sichtAlles = () => hat('planer') || hat('admin') || hat('beobachter');
 
 function nurAnsicht() { toast('Nur Ansicht – als Beobachter:in kannst du hier nichts ändern.'); }
@@ -209,7 +222,7 @@ function zeitraumBinden(neuLaden) {
 
 // ------------------------------------------------------------------ Daten laden
 async function ladeProfile() {
-  S.profile = await q(sb.from('profiles').select('id, username, roles, planner_override, archive_override, trainerklasse, aktiv, zuletzt_gesehen, created_at').order('username'));
+  S.profile = await q(sb.from('profiles').select('id, username, roles, planner_override, archive_override, events_override, trainerklasse, aktiv, zuletzt_gesehen, created_at').order('username'));
   S.me = S.profile.find((p) => p.id === S.me?.id) || S.me;
 }
 async function ladeTermine(archiviert, mitVerfuegbarkeit) {
@@ -237,7 +250,8 @@ const SEITEN = [
   { id: 'prae', titel: 'PRAE-Dokument erstellen', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seitePrae },
   { id: 'planen', titel: 'Einteilung planen', gruppe: 'Planung', sicht: () => sichtAlles(), render: seitePlanen },
   { id: 'planung', titel: 'Verfügbarkeitsübersicht', gruppe: 'Planung', sicht: () => sichtAlles(), render: seitePlanung },
-  { id: 'archiv', titel: 'Archiv', gruppe: 'Planung', sicht: () => sichtAlles(), render: seiteArchiv },
+  { id: 'archiv', titel: 'Archiv', gruppe: 'Planung', sicht: () => sichtAlles() || istAbrechnung(), render: seiteArchiv },
+  { id: 'abrechnung', titel: 'PRAE & Verwendungszwecke', gruppe: 'Abrechnung', sicht: () => istAbrechnung(), render: seiteAbrechnung },
   { id: 'benutzer', titel: 'Benutzer:innen & Rollen', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteBenutzer },
   { id: 'gruppen', titel: 'Gruppen', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteGruppen },
   { id: 'trainings', titel: 'Trainings', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteTrainings },
@@ -656,13 +670,16 @@ async function kalenderBox(box, neu = false) {
 
 // ------------------------------------------------------------------ Veranstaltungen
 async function seiteVeranstaltungen(bearbeiteId) {
-  const planer = hat('planer');
+  // „planer“ = darf Veranstaltungen bearbeiten (Planer:in oder Abrechnung mit eingeschaltetem Schalter)
+  const abrSchalter = istAbrechnung() && !hat('planer');
+  const planer = hat('planer') || (istAbrechnung() && !!S.me.events_override);
   const zeigePlaner = planer || istBeob();
   await ladeProfile();
   const evs = await q(sb.from('events').select('*, event_registrations(user_id)').eq('archived', false).order('date', { ascending: true, nullsFirst: false }));
   const orteVorschlag = zeigePlaner ? await q(sb.from('orte').select('name').order('name')) : [];
   const h = heute();
   let html = '<h1>Veranstaltungen</h1>';
+  if (abrSchalter) html += veranstaltungsSchalter('evSchalter');
   if (zeigePlaner) html += `<p><button id="evNeu">+ Neue Veranstaltung</button></p><div id="evForm"></div>`;
   html += '<p class="hinweis">Bei Veranstaltungen werden längere Abwesenheiten nicht berücksichtigt.</p>';
   if (!evs.length) html += '<p class="leer">Noch keine Veranstaltungen.</p>';
@@ -678,7 +695,7 @@ async function seiteVeranstaltungen(bearbeiteId) {
     if (offen) {
       html += `<div class="details">
         <p><b>Wann:</b> ${esc(datumText(ev.date))}${ev.start_time ? ', ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') + ' Uhr' : ''}<br>
-        <b>PRAE:</b> ${euro(ev.prae)}${ev.location ? `<br><b>Ort:</b> ${esc(ev.location)}` : ''}</p>
+        <b>PRAE:</b> ${euro(ev.prae)}${ev.location ? `<br><b>Ort:</b> ${esc(ev.location)}` : ''}${ev.verwendungszweck ? `<br><b>Für Verwendungszweck:</b> ${esc(ev.verwendungszweck)}` : ''}</p>
         ${ev.info ? `<p style="white-space:pre-wrap">${esc(ev.info)}</p>` : ''}
         <p><b>Angemeldet (${ang.length}):</b> ${ang.length ? ang.map((u) => `<span class="chip">${esc(name(u))}${zeigePlaner ? ` <a href="#" data-ab="${u}" title="abmelden">✕</a>` : ''}</span>`).join('') : '<span class="leer">niemand</span>'}</p>
         ${(istTrainer() || istBeob()) ? (vorbei ? '<p class="klein">Die Veranstaltung ist vorbei.</p>'
@@ -703,6 +720,7 @@ async function seiteVeranstaltungen(bearbeiteId) {
       </div>
       <label for="evOrt">Ort (frei eingeben oder Trainingsort wählen)</label><input id="evOrt" list="evOrte" value="${esc(ev.location || '')}">
       <datalist id="evOrte">${orteVorschlag.map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
+      <label for="evZweck">Für Verwendungszweck</label><input id="evZweck" value="${esc(ev.verwendungszweck || '')}" placeholder="z. B. Landesmeisterschaft – Betreuung">
       <label for="evInfo">Infos</label><textarea id="evInfo" rows="3">${esc(ev.info || '')}</textarea>
       <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="evAbbr">Abbrechen</button></p></form></div>`;
     $('#evAbbr').onclick = () => { $('#evForm').innerHTML = ''; };
@@ -711,7 +729,8 @@ async function seiteVeranstaltungen(bearbeiteId) {
       if (!planer) return nurAnsicht();
       const d = { name: $('#evName').value.trim(), prae: Number($('#evPrae').value), date: $('#evDatum').value || null,
         start_time: $('#evVon').value || null, end_time: $('#evBis').value || null,
-        location: $('#evOrt').value.trim() || null, info: $('#evInfo').value.trim() || null };
+        location: $('#evOrt').value.trim() || null, info: $('#evInfo').value.trim() || null,
+        verwendungszweck: $('#evZweck').value.trim() || null };
       try {
         if (ev.id) await q(sb.from('events').update(d).eq('id', ev.id)); else await q(sb.from('events').insert(d));
         toast('Gespeichert'); seiteVeranstaltungen();
@@ -719,6 +738,7 @@ async function seiteVeranstaltungen(bearbeiteId) {
     };
     $('#evForm').scrollIntoView({ behavior: 'smooth' });
   };
+  bindeVeranstaltungsSchalter('evSchalter', () => seiteVeranstaltungen());
   if ($('#evNeu')) $('#evNeu').onclick = () => formular();
   if (bearbeiteId) formular(evs.find((x) => x.id === bearbeiteId));
 
@@ -782,6 +802,73 @@ function pdfLibLaden() {
   });
 }
 
+// Einsätze einer Person in einem Monat: Trainings (je eine Zeile) und Veranstaltungen
+async function praeDatenLaden(userId, jahr, monat) {
+  const mm = String(monat).padStart(2, '0');
+  const von = `${jahr}-${mm}-01`, bis = iso(new Date(jahr, monat, 0));
+  const grenze = bis < heute() ? bis : heute();
+  const [ein, reg, prof] = await Promise.all([
+    q(sb.from('assignments').select('betrag, sessions!inner(date, start_time, abgesagt)').eq('user_id', userId).eq('sessions.abgesagt', false)
+      .gte('sessions.date', von).lte('sessions.date', grenze)),
+    q(sb.from('event_registrations').select('events!inner(name, date, start_time, prae, verwendungszweck)').eq('user_id', userId)
+      .gte('events.date', von).lte('events.date', bis)),
+    userId === S.me.id ? q(sb.from('prae_profile').select('*').eq('user_id', userId).maybeSingle())
+      : q(sb.rpc('prae_angaben', { p_user: userId })).then((x) => (Array.isArray(x) ? x[0] : x) || {}),
+  ]);
+  const person = S.profile.find((p) => p.id === userId) || (userId === S.me.id ? S.me : {});
+  const aktuell = klasse(person.trainerklasse);
+  let ohneBetrag = 0;
+  const eintraege = [];
+  ein.forEach(({ betrag, sessions: s }) => {
+    if (betrag === null || betrag === undefined) { ohneBetrag++; betrag = aktuell ? aktuell.prae : 0; }
+    eintraege.push({ datum: s.date, zeit: s.start_time || '', betrag: Number(betrag), zweck: 'Training' });
+  });
+  reg.forEach(({ events: ev }) => eintraege.push({ datum: ev.date, zeit: ev.start_time || '', betrag: Number(ev.prae), zweck: ev.verwendungszweck || '', name: ev.name }));
+  eintraege.sort((a, b) => (a.datum + a.zeit).localeCompare(b.datum + b.zeit));
+  const tage = {};
+  eintraege.forEach((e) => { const t = Number(e.datum.slice(8, 10)); tage[t] = Math.round(((tage[t] || 0) + e.betrag) * 100) / 100; });
+  return { eintraege, tage, ohneBetrag, aktuell, prof: prof || {}, person };
+}
+
+async function vorlageLaden(datei) {
+  const antwort = await fetch(datei);
+  if (!antwort.ok) throw new Error(`Die Datei „${datei}“ fehlt auf GitHub. Bitte im Repository hochladen.`);
+  return antwort.arrayBuffer();
+}
+
+async function praePdfBauen(daten, jahr, monat) {
+  await pdfLibLaden();
+  const vorlage = await vorlageLaden('prae-vorlage.pdf');
+  const pdf = await PraePdf.erstellePraePdf(PDFLib, vorlage, { jahr, monat, tage: daten.tage, profil: { ...daten.prof, iban: null, bic: null, verein: VEREIN } });
+  if (!String(daten.prof.name || '').trim() && daten.person.username) pdf.dateiname = pdf.dateiname.replace('Trainer_in', daten.person.username.replace(/[^\p{L}\p{N}]+/gu, '_'));
+  return pdf;
+}
+
+function praeZusammenfassung(daten, pdf, jahr, monat, satzText, klasseWo) {
+  const { tage, ohneBetrag, aktuell } = daten;
+  const warn = [];
+  Object.entries(tage).forEach(([t, b]) => { if (b > 120) warn.push(`${t}. ${PraePdf.MONATE[monat - 1]}: ${euro(b)} (Tageshöchstsatz 120 €)`); });
+  if (pdf.summe > 720) warn.push(`Monatssumme ${euro(pdf.summe)} (Höchstgrenze 720 €)`);
+  if (ohneBetrag) warn.push(aktuell
+    ? `Bei ${ohneBetrag} Training(s) war beim Eintragen keine Trainerklasse hinterlegt. Es wurde ${satzText} (${euro(aktuell.prae)}) verwendet.`
+    : `Bei ${ohneBetrag} Training(s) ist keine Trainerklasse bekannt. Dafür wurden 0 € eingetragen. Bitte die Trainerklasse ${klasseWo} eintragen.`);
+  return `<p><b>${PraePdf.MONATE[monat - 1]} ${jahr}:</b> ${Object.keys(tage).length} Einsatztage, Summe ${euro(pdf.summe)}</p>
+    <p class="klein">${Object.keys(tage).sort((a, b) => a - b).map((t) => `${t}.: ${euro(tage[t])}`).join(' · ')}</p>
+    ${warn.length ? `<div class="warnung">Achtung:<br>${warn.map(esc).join('<br>')}</div>` : ''}`;
+}
+
+// Download nur einmal anbieten; verschwindet beim nächsten Klick woanders
+function downloadAnbieten(ziel, bytes, dateiname) {
+  praeLinkEntfernen();
+  const a = document.createElement('a');
+  a.className = 'btn download'; a.textContent = '⬇ ' + dateiname + ' herunterladen';
+  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  a.download = dateiname;
+  a.onclick = () => setTimeout(praeLinkEntfernen, 500);
+  ziel.appendChild(a); praeLink = a;
+  setTimeout(() => document.addEventListener('click', praeKlickAnderswo, true), 0);
+}
+
 async function seitePrae() {
   praeLinkEntfernen();
   await ladeKlassen();
@@ -809,51 +896,82 @@ async function seitePrae() {
     const wert = $('#praeMonat').value;
     if (!wert) return toast('Bitte Monat wählen.');
     const [jahr, monat] = wert.split('-').map(Number);
-    const von = `${wert}-01`, bis = iso(new Date(jahr, monat, 0));
-    const grenze = bis < heute() ? bis : heute();
     const erg = $('#praeErgebnis');
     erg.innerHTML = '<p class="laden">Wird erstellt …</p>';
     try {
-      const ein = await q(sb.from('assignments').select('betrag, sessions!inner(date, abgesagt)').eq('user_id', S.me.id).eq('sessions.abgesagt', false)
-        .gte('sessions.date', von).lte('sessions.date', grenze));
-      const reg = await q(sb.from('event_registrations').select('events!inner(name, date, prae)').eq('user_id', S.me.id)
-        .gte('events.date', von).lte('events.date', bis));
-      const prof = (await q(sb.from('prae_profile').select('*').eq('user_id', S.me.id).maybeSingle())) || {};
-      const tage = {};
-      const plus = (datum, betrag) => { const t = Number(datum.slice(8, 10)); tage[t] = Math.round(((tage[t] || 0) + Number(betrag)) * 100) / 100; };
-      let ohneBetrag = 0;
-      const aktuell = klasse(S.me.trainerklasse);
-      ein.forEach(({ betrag, sessions: s }) => {
-        if (betrag === null || betrag === undefined) { ohneBetrag++; betrag = aktuell ? aktuell.prae : 0; }
-        plus(s.date, betrag);
-      });
-      reg.forEach(({ events: ev }) => plus(ev.date, ev.prae));
-      if (!Object.keys(tage).length) { erg.innerHTML = '<p class="warnung">In diesem Monat gibt es keine Einsätze. Es wurde kein PDF erstellt.</p>'; return; }
-
-      await pdfLibLaden();
-      const antwort = await fetch('prae-vorlage.pdf');
-      if (!antwort.ok) throw new Error('Die Datei „prae-vorlage.pdf“ fehlt auf GitHub. Bitte im Repository hochladen.');
-      const vorlage = await antwort.arrayBuffer();
-      const { bytes, summe, dateiname } = await PraePdf.erstellePraePdf(PDFLib, vorlage, { jahr, monat, tage, profil: { ...prof, iban: null, bic: null, verein: VEREIN } });
-      const warn = [];
-      Object.entries(tage).forEach(([t, b]) => { if (b > 120) warn.push(`${t}. ${PraePdf.MONATE[monat - 1]}: ${euro(b)} (Tageshöchstsatz 120 €)`); });
-      if (summe > 720) warn.push(`Monatssumme ${euro(summe)} (Höchstgrenze 720 €)`);
-      if (ohneBetrag) warn.push(aktuell
-        ? `Bei ${ohneBetrag} Training(s) war beim Eintragen keine Trainerklasse hinterlegt. Es wurde dein aktueller Satz (${euro(aktuell.prae)}) verwendet.`
-        : `Bei ${ohneBetrag} Training(s) ist keine Trainerklasse bekannt. Dafür wurden 0 € eingetragen. Bitte die Trainerklasse im Profil eintragen.`);
-
-      erg.innerHTML = `<p><b>${PraePdf.MONATE[monat - 1]} ${jahr}:</b> ${Object.keys(tage).length} Einsatztage, Summe ${euro(summe)}</p>
-        <p class="klein">${Object.keys(tage).sort((a, b) => a - b).map((t) => `${t}.: ${euro(tage[t])}`).join(' · ')}</p>
-        ${warn.length ? `<div class="warnung">Achtung:<br>${warn.map(esc).join('<br>')}</div>` : ''}`;
-      const a = document.createElement('a');
-      a.className = 'btn download'; a.textContent = '⬇ ' + dateiname + ' herunterladen';
-      a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-      a.download = dateiname;
-      a.onclick = () => setTimeout(praeLinkEntfernen, 500);
-      erg.appendChild(a); praeLink = a;
-      setTimeout(() => document.addEventListener('click', praeKlickAnderswo, true), 0);
+      const daten = await praeDatenLaden(S.me.id, jahr, monat);
+      if (!daten.eintraege.length) { erg.innerHTML = '<p class="warnung">In diesem Monat gibt es keine Einsätze. Es wurde kein PDF erstellt.</p>'; return; }
+      const pdf = await praePdfBauen(daten, jahr, monat);
+      erg.innerHTML = praeZusammenfassung(daten, pdf, jahr, monat, 'dein aktueller Satz', 'im Profil');
+      downloadAnbieten(erg, pdf.bytes, pdf.dateiname);
     } catch (err) { erg.innerHTML = ''; fehler(err); }
   };
+}
+
+// ------------------------------------------------------------------ Abrechnung
+async function seiteAbrechnung() {
+  praeLinkEntfernen();
+  await ladeProfile();
+  await ladeKlassen();
+  const vor = new Date(); vor.setDate(1); vor.setMonth(vor.getMonth() - 1);
+  const personen = S.profile.filter((p) => p.roles.includes('trainer'))
+    .sort((a, b) => (a.aktiv === false) - (b.aktiv === false) || a.username.localeCompare(b.username, 'de'));
+  main().innerHTML = `<h1>PRAE & Verwendungszwecke</h1>
+    <div class="karte">
+      <div class="raster">
+        <div><label for="abrPerson">Trainer:in</label><select id="abrPerson">${personen.map((p) => `<option value="${p.id}" ${p.id === S.abrPerson ? 'selected' : ''}>${esc(p.username)}${p.aktiv === false ? ' (inaktiv)' : ''}</option>`).join('')}</select></div>
+        <div><label for="abrMonat">Monat und Jahr</label><input type="month" id="abrMonat" value="${S.abrMonat || `${vor.getFullYear()}-${String(vor.getMonth() + 1).padStart(2, '0')}`}"></div>
+      </div>
+      <p><button id="abrPrae">PRAE erstellen</button> <button id="abrVz">Verwendungszwecke erstellen</button></p>
+      <div id="abrErgebnis"></div>
+    </div>
+    <div class="hinweis"><b>So entstehen die Dokumente</b>
+      <ul class="liste">
+        <li><b>PRAE:</b> wie bei „PRAE-Dokument erstellen“, nur für die gewählte Person: alle Trainings, bei denen sie eingeteilt war (ohne abgesagte), und alle Veranstaltungen, bei denen sie angemeldet war.</li>
+        <li><b>Verwendungszwecke:</b> Formular „Darstellung der Verwendungszwecke“ mit Verein, Name, Geburtsdatum, Monat und Jahr.
+          Jedes Training bekommt eine eigene Zeile mit „Training“, auch wenn es zwei am selben Tag gibt. Veranstaltungen bekommen den Text aus „Für Verwendungszweck“.
+          Bei mehr als 21 Einträgen kommt eine weitere Seite dazu.</li>
+        <li><b>Leere Angaben</b> (z. B. fehlendes Geburtsdatum oder Veranstaltung ohne Verwendungszweck) werden im PDF als hellblaue Felder zum Ausfüllen angelegt.</li>
+      </ul></div>
+    <p class="warnung">⚠️ <b>Gleich speichern!</b> Die PDFs werden nirgends gespeichert. Der Download wird nur einmal angeboten und verschwindet, sobald du woanders hintippst.</p>`;
+  if (!personen.length) { $('#abrErgebnis').innerHTML = '<p class="leer">Es gibt noch keine Trainer:innen.</p>'; return; }
+
+  const erstelle = async (art, e) => {
+    e.stopPropagation();
+    praeLinkEntfernen();
+    const userId = $('#abrPerson').value, wert = $('#abrMonat').value;
+    if (!wert) return toast('Bitte Monat wählen.');
+    S.abrPerson = userId; S.abrMonat = wert;
+    const [jahr, monat] = wert.split('-').map(Number);
+    const wer = name(userId);
+    const erg = $('#abrErgebnis');
+    erg.innerHTML = '<p class="laden">Wird erstellt …</p>';
+    try {
+      const daten = await praeDatenLaden(userId, jahr, monat);
+      if (!daten.eintraege.length) { erg.innerHTML = `<p class="warnung">${esc(wer)} hat in diesem Monat keine Einsätze. Es wurde kein PDF erstellt.</p>`; return; }
+      if (art === 'prae') {
+        const pdf = await praePdfBauen(daten, jahr, monat);
+        erg.innerHTML = `<p class="klein" style="margin-bottom:0">PRAE für <b>${esc(wer)}</b></p>` + praeZusammenfassung(daten, pdf, jahr, monat, 'der aktuelle Satz der Person', 'im Profil der Person');
+        downloadAnbieten(erg, pdf.bytes, pdf.dateiname);
+      } else {
+        await pdfLibLaden();
+        const vorlage = await vorlageLaden('vz-vorlage.pdf');
+        const pdf = await VzPdf.erstelleVzPdf(PDFLib, vorlage, {
+          jahr, monat, eintraege: daten.eintraege, dateiname: daten.prof.name || wer,
+          profil: { name: daten.prof.name, geburtsdatum: daten.prof.geburtsdatum, verein: VEREIN },
+        });
+        const ohneZweck = daten.eintraege.filter((x) => !x.zweck);
+        erg.innerHTML = `<p><b>Verwendungszwecke für ${esc(wer)}, ${PraePdf.MONATE[monat - 1]} ${jahr}:</b> ${daten.eintraege.length} Einträge, Summe ${euro(pdf.summe)}${pdf.seiten > 1 ? `, ${pdf.seiten} Seiten` : ''}</p>
+          <div class="tabelle-scroll"><table><thead><tr><th>Datum</th><th>Betrag</th><th>Verwendungszweck</th></tr></thead><tbody>
+          ${daten.eintraege.map((x) => `<tr><td>${esc(datumText(x.datum))}</td><td>${euro(x.betrag)}</td><td>${x.zweck ? esc(x.zweck) : `<span class="leer">leer – ${esc(x.name || '')}</span>`}</td></tr>`).join('')}
+          </tbody></table></div>
+          ${ohneZweck.length ? `<div class="warnung">Achtung: ${ohneZweck.length} Veranstaltung(en) ohne „Für Verwendungszweck“ (${ohneZweck.map((x) => esc(x.name)).join(', ')}). Das Feld bleibt im PDF zum Ausfüllen leer.</div>` : ''}`;
+        downloadAnbieten(erg, pdf.bytes, pdf.dateiname);
+      }
+    } catch (err) { erg.innerHTML = ''; fehler(err); }
+  };
+  $('#abrPrae').onclick = (e) => erstelle('prae', e);
+  $('#abrVz').onclick = (e) => erstelle('vz', e);
 }
 
 // ------------------------------------------------------------------ Profil
@@ -886,7 +1004,7 @@ async function seiteProfil() {
       <div><label for="pin2">Neue PIN wiederholen</label><input id="pin2" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password"></div>
       <div style="align-self:end"><button type="submit">PIN speichern</button></div></form></div>
     <h2>Angaben für das PRAE-Formular</h2>
-    <p class="hinweis">Alles ist freiwillig. Was du hier leer lässt, bleibt im PDF leer und kann dort ausgefüllt werden. Diese Daten sieht nur du.</p>
+    <p class="hinweis">Alles ist freiwillig. Was du hier leer lässt, bleibt im PDF leer und kann dort ausgefüllt werden. Diese Angaben sehen nur du und die Abrechnung (für deine PRAE und die Verwendungszwecke).</p>
     <div class="karte"><form id="fPrae">
       <div class="raster">
         ${txt('name', 'Familien- und Vorname', 'NACHNAME Vorname')}
@@ -1006,6 +1124,9 @@ async function seiteArchiv() {
   const admin = istAdmin();
   const ueber = admin && S.me.archive_override;
   const zeigeEdit = ueber || istBeob();
+  const abr = istAbrechnung();
+  const evUeber = ueber || (abr && S.me.events_override);   // Veranstaltungen bearbeiten
+  const zeigeEvEdit = evUeber || istBeob();
   const [v, b] = zeitraumGrenzen();
   const gestern = iso(plusTage(new Date(), -1));
   const [termine, evs] = await Promise.all([
@@ -1016,9 +1137,12 @@ async function seiteArchiv() {
   if (admin || istBeob()) {
     html += `<label class="schalter"><input type="checkbox" id="archUeber" ${S.me.archive_override && admin ? 'checked' : ''}>
       <span><b>Überschreiben</b> – Archiv bearbeiten</span></label>`;
-    if (zeigeEdit) html += `<p><button id="archNeu">+ Vergangenes Training hinzufügen</button>
-      <button id="archEvNeu">+ Vergangene Veranstaltung erfassen</button></p><div id="archForm"></div>`;
-  } else html += '<p class="hinweis">Das Archiv kann nur von Admins bearbeitet werden.</p>';
+  }
+  if (abr) html += veranstaltungsSchalter('archEvSchalter');
+  if (!(admin || istBeob() || abr)) html += '<p class="hinweis">Das Archiv kann nur von Admins bearbeitet werden.</p>';
+  if (zeigeEdit || zeigeEvEdit) {
+    html += `<p>${zeigeEdit ? '<button id="archNeu">+ Vergangenes Training hinzufügen</button> ' : ''}${zeigeEvEdit ? '<button id="archEvNeu">+ Vergangene Veranstaltung erfassen</button>' : ''}</p><div id="archForm"></div>`;
+  }
   if (admin) html += `<details class="karte" id="archCsv"><summary><b>Export / Import (CSV)</b></summary>
       <h3>Export</h3>
       <div class="zeile"><label class="check" style="margin:0">Von <input type="date" id="exVon" value="${new Date().getFullYear()}-01-01" style="width:auto;margin-left:.4rem"></label>
@@ -1067,9 +1191,10 @@ async function seiteArchiv() {
       <span class="chip">${ang.length} dabei</span></div>`;
     if (offen) {
       html += '<div class="details">' + (ang.length ? ang.map((u) => `<div class="zeile"><span class="wachsen">${esc(name(u))}</span>
-        ${zeigeEdit ? `<button class="zweit klein-btn" data-evraus="${u}">Entfernen</button>` : ''}</div>`).join('') : '<p class="leer">Niemand erfasst.</p>');
+        ${zeigeEvEdit ? `<button class="zweit klein-btn" data-evraus="${u}">Entfernen</button>` : ''}</div>`).join('') : '<p class="leer">Niemand erfasst.</p>');
+      if (ev.verwendungszweck) html += `<p class="klein"><b>Für Verwendungszweck:</b> ${esc(ev.verwendungszweck)}</p>`;
       if (ev.info) html += `<p class="klein" style="white-space:pre-wrap">${esc(ev.info)}</p>`;
-      if (zeigeEdit) {
+      if (zeigeEvEdit) {
         html += `<label>Trainer:in hinzufügen</label><select data-evrein><option value="">– auswählen –</option>
           ${archivTrainer().filter((p) => !ang.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.username)}${p.aktiv === false ? ' (inaktiv)' : ''}</option>`).join('')}</select>
           <p><button class="zweit klein-btn" data-evbearb>Bearbeiten</button> <button class="zweit klein-btn" data-evloeschen>Veranstaltung löschen</button></p>`;
@@ -1146,6 +1271,7 @@ async function seiteArchiv() {
         <div><label for="aeBis">Uhrzeit bis</label><input id="aeBis" type="time" value="${zeit(ev?.end_time)}"></div>
       </div>
       <label for="aeOrt">Ort</label><input id="aeOrt" list="aeOrte" value="${esc(ev?.location || '')}"><datalist id="aeOrte">${orte.map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
+      <label for="aeZweck">Für Verwendungszweck</label><input id="aeZweck" value="${esc(ev?.verwendungszweck || '')}" placeholder="z. B. Landesmeisterschaft – Betreuung">
       <label for="aeInfo">Infos</label><textarea id="aeInfo" rows="2">${esc(ev?.info || '')}</textarea>
       <label>Welche Trainer:innen waren dabei?</label>
       ${trainerHaken('aeTr')}
@@ -1154,7 +1280,7 @@ async function seiteArchiv() {
     $$('input[name=aeTr]').forEach((cb) => { cb.checked = dabei.includes(cb.value); });
     $('#fArchEv').onsubmit = async (e) => {
       e.preventDefault();
-      if (!ueber) return nurAnsicht();
+      if (!evUeber) return nurAnsicht();
       const datum = $('#aeDatum').value;
       if (datum > heute()) return toast('Das Datum muss heute oder in der Vergangenheit liegen.');
       const gewaehlt = $$('input[name=aeTr]:checked').map((x) => x.value);
@@ -1164,6 +1290,7 @@ async function seiteArchiv() {
             name: $('#aeName').value.trim(), prae: Number($('#aePrae').value), date: datum,
             start_time: $('#aeVon').value || null, end_time: $('#aeBis').value || null,
             location: $('#aeOrt').value.trim() || null, info: $('#aeInfo').value.trim() || null,
+            verwendungszweck: $('#aeZweck').value.trim() || null,
           }).eq('id', ev.id));
           const neu = gewaehlt.filter((u) => !dabei.includes(u)), weg = dabei.filter((u) => !gewaehlt.includes(u));
           if (neu.length) await q(sb.from('event_registrations').insert(neu.map((u) => ({ event_id: ev.id, user_id: u }))));
@@ -1178,7 +1305,7 @@ async function seiteArchiv() {
         const id = await q(sb.rpc('archiv_veranstaltung_anlegen', {
           p_name: $('#aeName').value, p_prae: Number($('#aePrae').value), p_date: datum,
           p_start: $('#aeVon').value || null, p_end: $('#aeBis').value || null, p_location: $('#aeOrt').value, p_info: $('#aeInfo').value,
-          p_trainer: gewaehlt,
+          p_trainer: gewaehlt, p_zweck: $('#aeZweck').value,
         }));
         toast('Veranstaltung im Archiv erfasst');
         S.zeitraum.anker = vonIso(datum); S.offen.add('e' + id);
@@ -1215,6 +1342,7 @@ async function seiteArchiv() {
     };
   }
 
+  bindeVeranstaltungsSchalter('archEvSchalter', seiteArchiv);
   const au = $('#archUeber');
   if (au) au.onchange = async () => {
     if (!admin) { au.checked = !au.checked; return nurAnsicht(); }
@@ -1254,18 +1382,18 @@ async function seiteArchiv() {
     const sel = $('[data-evrein]', k);
     if (sel) sel.onchange = async () => {
       if (!sel.value) return;
-      if (!ueber) { sel.value = ''; return nurAnsicht(); }
+      if (!evUeber) { sel.value = ''; return nurAnsicht(); }
       try { await q(sb.from('event_registrations').insert({ event_id: id, user_id: sel.value })); seiteArchiv(); } catch (e) { fehler(e); }
     };
     $$('[data-evraus]', k).forEach((b) => b.onclick = async () => {
-      if (!ueber) return nurAnsicht();
+      if (!evUeber) return nurAnsicht();
       try { await q(sb.from('event_registrations').delete().eq('event_id', id).eq('user_id', b.dataset.evraus)); seiteArchiv(); } catch (e) { fehler(e); }
     });
     const bearb = $('[data-evbearb]', k);
-    if (bearb) bearb.onclick = () => { if (!ueber) return nurAnsicht(); evFormular(evs.find((x) => x.id === id)); };
+    if (bearb) bearb.onclick = () => { if (!evUeber) return nurAnsicht(); evFormular(evs.find((x) => x.id === id)); };
     const del = $('[data-evloeschen]', k);
     if (del) del.onclick = async () => {
-      if (!ueber) return nurAnsicht();
+      if (!evUeber) return nurAnsicht();
       if (!confirm('Diese Veranstaltung endgültig löschen? Das kann nicht rückgängig gemacht werden.')) return;
       try { await q(sb.from('events').delete().eq('id', id)); seiteArchiv(); } catch (e) { fehler(e); }
     };

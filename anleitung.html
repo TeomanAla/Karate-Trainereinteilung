@@ -26,6 +26,7 @@
   <a href="#prae">PRAE</a> ·
   <a href="#planer">Planer:innen</a> ·
   <a href="#admin">Admins</a> ·
+  <a href="#abrechnung">Abrechnung</a> ·
   <a href="#beobachter">Beobachter:innen</a> ·
   <a href="#regeln">Automatische Regeln</a>
 </div>
@@ -96,6 +97,7 @@
   <li><b>Planer:in</b> – plant die Einteilung, legt einzelne Trainings an, sagt Trainings ab, schreibt Notizen und verwaltet Veranstaltungen.</li>
   <li><b>Admin</b> – vergibt Rollen, schaltet Personen aktiv oder inaktiv, setzt PINs zurück, verwaltet Gruppen, Orte, Trainings, Trainerklassen und das Archiv.</li>
   <li><b>Beobachter:in</b> – sieht alles, kann aber nichts ändern.</li>
+  <li><b>Abrechnung</b> – erstellt für jede:n Trainer:in die PRAE und das Formular „Darstellung der Verwendungszwecke“ und kann alle Veranstaltungen bearbeiten.</li>
 </ul>
 
 <h2 id="trainer">Für Trainer:innen</h2>
@@ -155,7 +157,7 @@
     Mit „Test-E-Mail an mich senden“ probierst du es sofort aus. Häkchen entfernen und speichern bestellt die Mail ab.</li>
   <li><b>PIN ändern:</b> neue PIN zweimal eingeben.</li>
   <li><b>Angaben für das PRAE-Formular:</b> Name, Sozialversicherungsnummer, Geburtsdatum, Adresse, Tätigkeiten, Nebenberuf, Einfachbezug und Zahlungsart.
-    Alles ist freiwillig. Diese Daten siehst nur du. Die Bankverbindung trägst du direkt im PDF ein.</li>
+    Alles ist freiwillig. Diese Daten siehst nur du und die Abrechnung (nicht deine E-Mail-Adresse). Die Bankverbindung trägst du direkt im PDF ein.</li>
 </ul>
 
 <h2 id="prae">PRAE-Dokument erstellen</h2>
@@ -194,7 +196,8 @@
   Tippe auf ein Training, um die Namen zu sehen.</p>
 <h3>Veranstaltungen verwalten</h3>
 <ul>
-  <li><b>„+ Neue Veranstaltung“</b>: Pflicht sind der Name und die PRAE in Euro. Datum, Uhrzeit, Ort (freie Eingabe, Trainingsorte werden vorgeschlagen) und Infos sind optional.</li>
+  <li><b>„+ Neue Veranstaltung“</b>: Pflicht sind der Name und die PRAE in Euro. Datum, Uhrzeit, Ort (freie Eingabe, Trainingsorte werden vorgeschlagen), <b>„Für Verwendungszweck“</b> und Infos sind optional.
+    Der Text bei „Für Verwendungszweck“ landet im Formular „Darstellung der Verwendungszwecke“ (z. B. „Landesmeisterschaft – Betreuung“).</li>
   <li>In der geöffneten Veranstaltung: <b>Bearbeiten</b>, <b>Löschen</b>, Trainer:innen nachträglich anmelden oder mit ✕ abmelden.</li>
   <li>Veranstaltungen ohne Datum erscheinen in keiner PRAE.</li>
 </ul>
@@ -251,6 +254,25 @@
     Trainer:innen werden über den Benutzernamen gefunden. Namen, die es nicht gibt, zeigt die App nach dem Import an.</li>
   <li>Ist bei einem Training ein Betrag angegeben, wird er übernommen. Sonst gilt der Satz der aktuellen Trainerklasse.</li>
 </ul>
+
+<h2 id="abrechnung">Für die Abrechnung</h2>
+<h3>PRAE & Verwendungszwecke</h3>
+<ol>
+  <li>Menü <b>„PRAE & Verwendungszwecke“</b> öffnen.</li>
+  <li><b>Trainer:in</b> und <b>Monat</b> wählen.</li>
+  <li><b>„PRAE erstellen“</b> oder <b>„Verwendungszwecke erstellen“</b> tippen und die Datei sofort speichern. Sie wird nirgends gespeichert und der Download verschwindet beim nächsten Klick.</li>
+</ol>
+<ul>
+  <li><b>PRAE:</b> genau wie bei „PRAE-Dokument erstellen“, nur für die gewählte Person.</li>
+  <li><b>Verwendungszwecke:</b> Verein, Name, Geburtsdatum (aus dem Profil der Person), Monat und Jahr werden eingetragen.
+    Jedes Training bekommt eine eigene Zeile mit „Training“, auch zwei Trainings am selben Tag. Veranstaltungen bekommen den Text aus „Für Verwendungszweck“.
+    Mehr als 21 Einträge → eine zweite Seite.</li>
+  <li>Was fehlt (z. B. Geburtsdatum oder Verwendungszweck einer Veranstaltung), wird im PDF als <b>hellblaues Feld</b> zum Ausfüllen angelegt. Die App zeigt vorher eine Liste aller Einträge und warnt bei fehlenden Verwendungszwecken.</li>
+  <li>Du siehst dafür die PRAE-Angaben aus den Profilen aller Trainer:innen (aber nicht ihre E-Mail-Adresse).</li>
+</ul>
+<h3>Veranstaltungen bearbeiten</h3>
+<p>Den Schalter <b>„Veranstaltungen bearbeiten“</b> einschalten. Du findest ihn im <b>Archiv</b> und, falls du nicht auch Planer:in bist, auf der Seite <b>Veranstaltungen</b>. Es ist derselbe Schalter.
+  Dann kannst du zukünftige und vergangene Veranstaltungen anlegen, ändern (Name, PRAE, Für Verwendungszweck …), löschen und Personen an- oder abmelden. Danach am besten wieder ausschalten.</p>
 
 <h2 id="beobachter">Für Beobachter:innen</h2>
 <p>Du siehst alle Seiten und kannst alle Auswahllisten öffnen, aber nichts ändern. Jeder Änderungsversuch wird mit einem Hinweis abgelehnt.</p>
