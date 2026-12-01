@@ -278,8 +278,8 @@ function zeichneNav(aktiv) {
     html += `<a href="#${s.id}" class="${s.id === aktiv ? 'aktiv' : ''}">${esc(s.titel)}</a>`;
   });
   if (gruppe) html += '</div>';
-  html += `<a href="anleitung.html" target="_blank" rel="noopener">Anleitung</a>`;
-  html += `<button id="abmelden">Abmelden</button>`;
+  html += `<a href="anleitung.html" target="_blank" rel="noopener" class="nav-hell">Anleitung</a>`;
+  html += `<button id="abmelden" class="nav-hell">Abmelden</button>`;
   nav.innerHTML = html;
   $('#abmelden').onclick = async () => { await sb.auth.signOut(); location.hash = ''; start(); };
   $$('button.gruppe', nav).forEach((b) => b.onclick = () => {
@@ -447,7 +447,8 @@ async function seitePlanen() {
       const zusagenSet = new Set(s.availability.filter((a) => a.status === 'ja').map((a) => a.user_id));
       const kandidaten = trainerListe().filter((p) => !ein.includes(p.id) &&
         (ueber || (zusagenSet.has(p.id) && !sperre(abw, fix, p.id, s))));
-      html += `<label>Trainer:in eintragen</label><select data-rein>
+      html += s.abgesagt ? '<p class="klein">Abgesagt – hier kann niemand eingeteilt werden.</p>' : '';
+      html += `<label ${s.abgesagt ? 'hidden' : ''}>Trainer:in eintragen</label><select data-rein ${s.abgesagt ? 'hidden' : ''}>
         <option value="">${kandidaten.length ? '– auswählen –' : (ueber ? 'keine weiteren Trainer:innen' : 'keine Zusagen')}</option>
         ${kandidaten.map((p) => `<option value="${p.id}">${esc(p.username)}${zusagenSet.has(p.id) ? ' ✓' : ''}${sperre(abw, fix, p.id, s) ? ' (' + sperre(abw, fix, p.id, s) + ')' : ''}</option>`).join('')}</select>
         <label for="notiz-${s.id}">Notiz zum Training</label>
@@ -529,6 +530,7 @@ async function seitePlanen() {
     const abg = $('[data-abgesagt]', k);
     if (abg) abg.onchange = async () => {
       if (!edit) { abg.checked = !abg.checked; return nurAnsicht(); }
+      if (abg.checked && s.assignments.length && !confirm(`Training absagen? ${s.assignments.map((x) => name(x.user_id)).join(', ')} ${s.assignments.length === 1 ? 'wird' : 'werden'} ausgetragen und bekommt eine Nachricht.`)) { abg.checked = false; return; }
       try { await q(sb.rpc('termin_aendern', { p_id: id, p_abgesagt: abg.checked, p_notiz: $('[data-notiz]', k).value })); toast(abg.checked ? 'Training als abgesagt markiert' : 'Absage zurückgenommen'); seitePlanen(); } catch (e) { fehler(e); }
     };
     const del = $('[data-loeschen]', k);

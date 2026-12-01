@@ -28,6 +28,9 @@ nav button.gruppe:hover { filter: brightness(1.08); }
 nav button.gruppe .pfeil { transition: transform .15s; font-size: .8rem; }
 nav button.gruppe[aria-expanded="false"] .pfeil { transform: rotate(-90deg); }
 nav .gruppe-inhalt[hidden] { display: none; }
+nav .nav-hell { background: #d9534a; color: #fff; font-weight: 600; border-radius: 8px;
+  margin-top: .4rem; }
+nav .nav-hell:hover { background: #e0665e; }
 @media (min-width: 900px) {
   nav { transform: none; top: 52px; }
   #menuBtn { display: none; }
