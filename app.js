@@ -1325,6 +1325,18 @@ function csvZuZeilen(text) {
 }
 
 // ------------------------------------------------------------------ Benutzer:innen & Rollen (Admin)
+// Edge Function „reset-pin“ aufrufen und eine verständliche Fehlermeldung liefern
+async function benutzerFunktion(userId, aktion) {
+  const { data, error } = await sb.functions.invoke('reset-pin', { body: { user_id: userId, aktion } });
+  if (!error) { if (data?.error) throw new Error(data.error); return data; }
+  let status = error.context?.status, text = '';
+  try { const b = await error.context.json(); text = b.error || b.message || b.msg || JSON.stringify(b); }
+  catch { try { text = await error.context.text(); } catch { /* leer */ } }
+  if (status === 404) throw new Error('Die Edge Function „reset-pin“ wurde nicht gefunden. Name in Supabase prüfen (genau „reset-pin“).');
+  if (status === 401 && !text.includes('angemeldet')) throw new Error('Die Edge Function lehnt den Aufruf ab (401). In Supabase bei „reset-pin“ „Verify JWT“ ausschalten.');
+  if (/benutzer_aktiv_setzen/.test(text)) throw new Error('In der Datenbank fehlt eine Funktion. Bitte die neueste schema.sql in Supabase ausführen. (' + text + ')');
+  throw new Error(text ? `${text} (Status ${status})` : (error.message || 'Unbekannter Fehler'));
+}
 async function seiteBenutzer() {
   const admin = istAdmin();
   await ladeProfile();
@@ -1348,9 +1360,7 @@ async function seiteBenutzer() {
       const aktiv = ak.checked;
       if (!aktiv && !confirm(`${name(id)} inaktiv schalten? Die Person kann sich nicht mehr anmelden. Ihre zukünftigen Einteilungen, Meldungen und Veranstaltungs-Anmeldungen werden entfernt.`)) { ak.checked = true; return; }
       try {
-        const { data, error } = await sb.functions.invoke('reset-pin', { body: { user_id: id, aktion: aktiv ? 'aktiv' : 'inaktiv' } });
-        if (error) throw error;
-        if (data?.error) throw new Error(data.error);
+        await benutzerFunktion(id, aktiv ? 'aktiv' : 'inaktiv');
         toast(`${name(id)} ist jetzt ${aktiv ? 'aktiv' : 'inaktiv'}`); seiteBenutzer();
       } catch (e) { ak.checked = !aktiv; fehler(e); }
     };
@@ -1364,9 +1374,7 @@ async function seiteBenutzer() {
       if (!admin) return nurAnsicht();
       if (!confirm(`PIN von ${name(id)} auf 000000 zurücksetzen?`)) return;
       try {
-        const { data, error } = await sb.functions.invoke('reset-pin', { body: { user_id: id, aktion: 'reset' } });
-        if (error) throw error;
-        if (data?.error) throw new Error(data.error);
+        await benutzerFunktion(id, 'reset');
         toast(`PIN von ${name(id)} ist jetzt 000000`);
       } catch (e) { fehler(e); }
     };
