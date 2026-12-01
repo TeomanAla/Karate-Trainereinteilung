@@ -738,6 +738,18 @@ function praeLinkEntfernen() {
 function praeKlickAnderswo(e) { if (praeLink && e.target !== praeLink) praeLinkEntfernen(); }
 window.addEventListener('hashchange', praeLinkEntfernen);
 
+// PDF-Bibliothek: lokal aus vendor/, sonst Ersatz aus dem Internet laden
+function pdfLibLaden() {
+  if (window.PDFLib) return Promise.resolve();
+  return new Promise((ok, nein) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+    sc.onload = () => (window.PDFLib ? ok() : nein(new Error('PDF-Bibliothek konnte nicht geladen werden.')));
+    sc.onerror = () => nein(new Error('PDF-Bibliothek fehlt (Ordner „vendor“ auf GitHub hochladen).'));
+    document.head.appendChild(sc);
+  });
+}
+
 async function seitePrae() {
   praeLinkEntfernen();
   await ladeKlassen();
@@ -781,7 +793,10 @@ async function seitePrae() {
       reg.forEach(({ events: ev }) => plus(ev.date, ev.prae));
       if (!Object.keys(tage).length) { erg.innerHTML = '<p class="warnung">In diesem Monat gibt es keine Einsätze. Es wurde kein PDF erstellt.</p>'; return; }
 
-      const vorlage = await (await fetch('prae-vorlage.pdf')).arrayBuffer();
+      await pdfLibLaden();
+      const antwort = await fetch('prae-vorlage.pdf');
+      if (!antwort.ok) throw new Error('Die Datei „prae-vorlage.pdf“ fehlt auf GitHub. Bitte im Repository hochladen.');
+      const vorlage = await antwort.arrayBuffer();
       const { bytes, summe, dateiname } = await PraePdf.erstellePraePdf(PDFLib, vorlage, { jahr, monat, tage, profil: { ...prof, iban: null, bic: null, verein: VEREIN } });
       const warn = [];
       Object.entries(tage).forEach(([t, b]) => { if (b > 120) warn.push(`${t}. ${PraePdf.MONATE[monat - 1]}: ${euro(b)} (Tageshöchstsatz 120 €)`); });
