@@ -87,3 +87,29 @@ th { background: #fafafa; font-weight: 600; }
   .navi .label { min-width: 0; flex-basis: 100%; order: -1; text-align: left; }
   th, td { padding: .45rem .4rem; }
 }
+
+/* --- Version 4 --- */
+.chip.ich-orange { background: #ff9800; color: #1d1d1f; font-weight: 600; }
+.tabelle-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: var(--radius); }
+table.einteilung td { white-space: nowrap; }
+table.einteilung td:last-child { white-space: normal; min-width: 14rem; }
+table.einteilung tr.meins td:first-child { box-shadow: inset 4px 0 0 #ff9800; }
+tr.abgesagt td, .karte.abgesagt .datum { color: var(--grau); }
+tr.abgesagt td:not(:last-child) { text-decoration: line-through; }
+.karte.abgesagt { opacity: .8; }
+.notiz { margin-top: .35rem; font-size: .85rem; background: var(--gelb-hell); border-radius: 6px; padding: .3rem .5rem; white-space: pre-wrap; }
+tr.inaktiv td { opacity: .55; }
+.kacheln { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+.kachel { background: var(--karte); border-radius: var(--radius); padding: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.kachel .zahl { font-size: 2rem; font-weight: 700; color: var(--rot); }
+.liste { padding-left: 1.2rem; }
+.liste li { margin: .3rem 0; }
+.meld-titel { font-size: .95rem; margin: 1rem 0 .35rem; }
+.fix-zeile { padding: .5rem 0; border-bottom: 1px solid var(--linie); }
+.modal-hg { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.modal { background: var(--karte); border-radius: 14px; width: min(560px, 100%); max-height: 90vh; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+.modal-kopf { display: flex; align-items: center; gap: .5rem; padding: .9rem 1rem .4rem; position: sticky; top: 0; background: var(--karte); }
+.modal-kopf h2 { margin: 0; flex: 1; font-size: 1.1rem; }
+.modal-kopf .icon-btn { color: var(--grau); }
+.modal-inhalt { padding: 0 1rem 1rem; }
+a.btn.klein-btn { padding: .3rem .65rem; font-size: .85rem; }

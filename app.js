@@ -12,6 +12,7 @@ const S = {
   profile: [],         // alle Profile
   zeitraum: { modus: 'woche', anker: new Date() },
   offen: new Set(),    // aufgeklappte Termine
+  klassen: [],         // Trainerklassen
 };
 
 const ROLLEN = [
@@ -26,16 +27,13 @@ const TAETIGKEITEN = [
   ['zeugwart', 'Zeugwart:in'], ['schiedsrichter', 'Schieds- / Kampfrichter:in'], ['rennleiter', 'Rennleiter:in'],
 ];
 const STATUSNAME = { ja: 'Kann', vielleicht: 'Vielleicht', nein: 'Kann nicht' };
-const KLASSEN = [
-  'Übungsleiter:in und 1. Kyu oder 1. Dan',
-  'Lehrwart:in und 1. Dan oder Übungsleiter:in und 2. Dan',
-  'Lehrwart:in und 2. Dan oder Übungsleiter:in und 3. Dan aufwärts',
-  'mindestens Lehrwart:in und ab 4. Dan',
-];
-const klasseText = (k) => (k ? `Klasse ${k}: ${KLASSEN[k - 1]}` : 'keine Trainerklasse angegeben');
-const klasseOptionen = (gew) => KLASSEN.map((t, i) => `<option value="${i + 1}" ${gew === i + 1 ? 'selected' : ''}>Klasse ${i + 1}: ${t}</option>`).join('');
-// PRAE-Betrag eines Trainings für eine Trainerklasse (ohne Klasse: Klasse 1)
-const satz = (s, k) => Number((s.prae_saetze || [])[(k || 1) - 1] || 0);
+// Trainerklassen kommen aus der Datenbank (S.klassen)
+const klasse = (id) => S.klassen.find((k) => k.id === id);
+const klasseText = (id) => (klasse(id) ? klasse(id).name : 'keine Trainerklasse angegeben');
+const klasseOptionen = (gew) => S.klassen.map((k) => `<option value="${k.id}" ${gew === k.id ? 'selected' : ''}>${esc(k.name)}</option>`).join('');
+async function ladeKlassen() {
+  S.klassen = await q(sb.from('trainerklassen').select('*').order('sortierung').order('id'));
+}
 
 // ------------------------------------------------------------------ Hilfen
 const $ = (s, el = document) => el.querySelector(s);
@@ -85,7 +83,87 @@ const sichtAlles = () => hat('planer') || hat('admin') || hat('beobachter');
 
 function nurAnsicht() { toast('Nur Ansicht – als Beobachter:in kannst du hier nichts ändern.'); }
 const name = (id) => (S.profile.find((p) => p.id === id) || {}).username || '(gelöscht)';
-const trainerListe = () => S.profile.filter((p) => p.roles.includes('trainer')).sort((a, b) => a.username.localeCompare(b.username, 'de'));
+// nur aktive Trainer:innen (inaktive erscheinen nur im Archiv und in der Rollenverwaltung)
+const trainerListe = () => S.profile.filter((p) => p.aktiv !== false && p.roles.includes('trainer')).sort((a, b) => a.username.localeCompare(b.username, 'de'));
+const VEREIN = CFG.VEREIN || 'Goju Kan Karateverein Brunn am Gebirge';
+
+// ------------------------------------------------------------------ Popup-Fenster
+function zeigeModal(titel, inhalt, binden) {
+  return new Promise((fertig) => {
+    const hg = document.createElement('div');
+    hg.className = 'modal-hg';
+    hg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(titel)}">
+      <div class="modal-kopf"><h2>${esc(titel)}</h2><button class="icon-btn" data-zu aria-label="Schließen">✕</button></div>
+      <div class="modal-inhalt">${inhalt}</div></div>`;
+    document.body.appendChild(hg);
+    const zu = (wert) => { hg.remove(); fertig(wert); };
+    $('[data-zu]', hg).onclick = () => zu();
+    hg.addEventListener('click', (e) => { if (e.target === hg) zu(); });
+    if (binden) binden($('.modal-inhalt', hg), zu);
+  });
+}
+
+// ------------------------------------------------------------------ Fixe Absagen
+const SECHS_MONATE_ZURUECK = () => { const d = new Date(); d.setMonth(d.getMonth() - 6); return iso(d); };
+const fixGueltig = (f) => f.bestaetigt_am > SECHS_MONATE_ZURUECK();
+const fixGueltigBis = (f) => { const d = vonIso(f.bestaetigt_am); d.setMonth(d.getMonth() + 6); return iso(d); };
+const isoWt = (datum) => ((vonIso(datum).getDay() + 6) % 7) + 1;   // 1 = Montag
+const fixAbsage = (fix, userId, s) => fix.some((f) => f.user_id === userId && f.weekday === isoWt(s.date)
+  && zeit(f.start_time) === zeit(s.start_time) && fixGueltig(f));
+async function ladeFix(nurIch) {
+  let r = sb.from('fixe_absagen').select('*');
+  if (nurIch) r = r.eq('user_id', S.me.id);
+  return q(r);
+}
+// Grund, warum jemand nicht verfügbar ist (oder '')
+const sperre = (abw, fix, userId, s) => (abwesend(abw, userId, s.date) ? 'abwesend' : (fixAbsage(fix, userId, s) ? 'fixe Absage' : ''));
+
+// Auswahl der Trainingszeiten für fixe Absagen
+async function ladeSlots() {
+  const tr = await q(sb.from('trainings').select('weekday, start_time, orte(name), training_groups(groups(name))').order('weekday').order('start_time'));
+  const slots = new Map();
+  tr.forEach((t) => {
+    const key = t.weekday + '|' + zeit(t.start_time);
+    const info = [t.orte?.name, ...t.training_groups.map((g) => g.groups?.name)].filter(Boolean);
+    const alt = slots.get(key);
+    slots.set(key, { weekday: t.weekday, start_time: zeit(t.start_time), info: [...new Set([...(alt ? alt.info : []), ...info])] });
+  });
+  return [...slots.values()];
+}
+const slotText = (f) => `jeden ${WOCHENTAGE[f.weekday - 1]} um ${zeit(f.start_time)} Uhr`;
+
+// Editor für fixe Absagen (Seite und Popup)
+async function fixEditor(container, mitBestaetigen, nachAenderung) {
+  const darf = istTrainer();
+  const [liste, slots] = await Promise.all([ladeFix(true), ladeSlots()]);
+  const frei = slots.filter((sl) => !liste.some((f) => f.weekday === sl.weekday && zeit(f.start_time) === sl.start_time));
+  container.innerHTML = `
+    ${liste.length ? liste.sort((a, b) => a.weekday - b.weekday || a.start_time.localeCompare(b.start_time)).map((f) => `<div class="zeile fix-zeile">
+      <span class="wachsen"><b>${esc(slotText(f))}</b><br><span class="klein">${fixGueltig(f)
+        ? 'gültig bis ' + esc(datumText(fixGueltigBis(f), false)) : '<span class="fehler">abgelaufen – bitte bestätigen</span>'}</span></span>
+      <button class="zweit klein-btn" data-fixdel="${f.id}">Entfernen</button></div>`).join('') : '<p class="leer">Keine fixen Absagen eingetragen.</p>'}
+    <div class="zeile" style="margin-top:.75rem"><select data-fixneu style="flex:1"><option value="">– Trainingszeit auswählen –</option>
+      ${frei.map((sl) => `<option value="${sl.weekday}|${sl.start_time}">${esc(WOCHENTAGE[sl.weekday - 1])} ${esc(sl.start_time)} Uhr${sl.info.length ? ' (' + esc(sl.info.join(', ')) + ')' : ''}</option>`).join('')}</select>
+      <button class="klein-btn" data-fixplus>Hinzufügen</button></div>
+    ${mitBestaetigen && liste.length ? '<p style="margin-top:1rem"><button data-fixok>Alle fixen Absagen bestätigen</button></p>' : ''}`;
+  const neu = () => fixEditor(container, mitBestaetigen, nachAenderung);
+  $$('[data-fixdel]', container).forEach((b) => b.onclick = async () => {
+    if (!darf) return nurAnsicht();
+    try { await q(sb.from('fixe_absagen').delete().eq('id', b.dataset.fixdel)); await neu(); if (nachAenderung) nachAenderung(); } catch (e) { fehler(e); }
+  });
+  $('[data-fixplus]', container).onclick = async () => {
+    const v = $('[data-fixneu]', container).value;
+    if (!v) return toast('Bitte eine Trainingszeit auswählen.');
+    if (!darf) return nurAnsicht();
+    const [wt, z] = v.split('|');
+    try { await q(sb.from('fixe_absagen').insert({ user_id: S.me.id, weekday: Number(wt), start_time: z })); await neu(); if (nachAenderung) nachAenderung(); } catch (e) { fehler(e); }
+  };
+  const ok = $('[data-fixok]', container);
+  if (ok) ok.onclick = async () => {
+    if (!darf) return nurAnsicht();
+    try { await q(sb.rpc('bestaetige_fixe_absagen')); toast('Fixe Absagen bestätigt – gültig für 6 Monate'); await neu(); if (nachAenderung) nachAenderung('bestaetigt'); } catch (e) { fehler(e); }
+  };
+}
 
 // ------------------------------------------------------------------ Zeitraum-Auswahl (Woche / Monat)
 function zeitraumGrenzen() {
@@ -130,12 +208,12 @@ function zeitraumBinden(neuLaden) {
 
 // ------------------------------------------------------------------ Daten laden
 async function ladeProfile() {
-  S.profile = await q(sb.from('profiles').select('id, username, roles, planner_override, archive_override, trainerklasse').order('username'));
+  S.profile = await q(sb.from('profiles').select('id, username, roles, planner_override, archive_override, trainerklasse, aktiv, zuletzt_gesehen, created_at').order('username'));
   S.me = S.profile.find((p) => p.id === S.me?.id) || S.me;
 }
 async function ladeTermine(archiviert, mitVerfuegbarkeit) {
   const [v, b] = zeitraumGrenzen();
-  const felder = '*, assignments(user_id, klasse)' + (mitVerfuegbarkeit ? ', availability(user_id, status)' : '');
+  const felder = '*, assignments(user_id, klasse, betrag, gruppe, created_at)' + (mitVerfuegbarkeit ? ', availability(user_id, status)' : '');
   return q(sb.from('sessions').select(felder).eq('archived', archiviert)
     .gte('date', iso(v)).lte('date', iso(b)).order('date').order('start_time'));
 }
@@ -149,17 +227,21 @@ const abwesend = (abw, userId, datum) => abw.some((a) => a.user_id === userId &&
 
 // ------------------------------------------------------------------ Navigation
 const SEITEN = [
-  { id: 'einteilung', titel: 'Einteilungsplan', gruppe: 'Allgemein', sicht: () => hatRolle(), render: seiteEinteilung },
+  { id: 'start', titel: 'Start', gruppe: 'Allgemein', sicht: () => hatRolle(), render: seiteStart },
+  { id: 'einteilung', titel: 'Einteilung', gruppe: 'Allgemein', sicht: () => hatRolle(), render: seiteEinteilung },
   { id: 'veranstaltungen', titel: 'Veranstaltungen', gruppe: 'Allgemein', sicht: () => hatRolle(), render: seiteVeranstaltungen },
   { id: 'verfuegbarkeit', titel: 'Meine Verfügbarkeit', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seiteVerfuegbarkeit },
-  { id: 'abwesenheiten', titel: 'Meine Abwesenheiten', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seiteAbwesenheiten },
+  { id: 'abwesenheiten', titel: 'Abwesenheiten & Absagen', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seiteAbwesenheiten },
   { id: 'uebersicht', titel: 'Meine Übersicht', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seiteUebersicht },
   { id: 'prae', titel: 'PRAE-Dokument erstellen', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seitePrae },
+  { id: 'planen', titel: 'Einteilung planen', gruppe: 'Planung', sicht: () => sichtAlles(), render: seitePlanen },
   { id: 'planung', titel: 'Verfügbarkeitsübersicht', gruppe: 'Planung', sicht: () => sichtAlles(), render: seitePlanung },
   { id: 'archiv', titel: 'Archiv', gruppe: 'Planung', sicht: () => sichtAlles(), render: seiteArchiv },
   { id: 'benutzer', titel: 'Benutzer:innen & Rollen', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteBenutzer },
   { id: 'gruppen', titel: 'Gruppen', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteGruppen },
   { id: 'trainings', titel: 'Trainings', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteTrainings },
+  { id: 'orte', titel: 'Trainingsorte', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteOrte },
+  { id: 'trainerklassen', titel: 'Trainerklassen & PRAE', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteKlassen },
   { id: 'profil', titel: 'Profil', gruppe: 'Konto', sicht: () => true, render: seiteProfil },
 ];
 
@@ -188,7 +270,9 @@ async function route() {
 }
 
 // ------------------------------------------------------------------ Anmeldung / Registrierung
-function seiteAnmeldung(modus = 'login') {
+const INAKTIV_TEXT = 'Dein Konto ist inaktiv. Bitte wende dich an eine:n Admin.';
+async function seiteAnmeldung(modus = 'login', meldung = '') {
+  if (modus === 'reg') { try { await ladeKlassen(); } catch (e) { fehler(e); } }
   $('#kopf').hidden = true; $('#nav').hidden = true;
   main().innerHTML = `<div class="anmelde karte">
     <h1>🥋 ${esc(CFG.APP_NAME)}</h1>
@@ -206,9 +290,10 @@ function seiteAnmeldung(modus = 'login') {
       <input id="aPin2" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password">
       <label for="aKlasse">Trainerklasse</label>
       <select id="aKlasse" required><option value="">– bitte auswählen –</option>${klasseOptionen()}</select>
-      <p class="klein">Der Benutzername ist dein Anzeigename in der Einteilung. Nach der Registrierung vergibt ein:e Admin deine Rollen.</p>` : ''}
+      ${S.klassen.length ? '' : '<p class="fehler klein">Es sind noch keine Trainerklassen angelegt.</p>'}
+      <p class="klein">Der Benutzername ist dein Anzeigename in der Einteilung.</p>` : ''}
       <p style="margin-top:1rem"><button type="submit">${modus === 'login' ? 'Anmelden' : 'Registrieren'}</button></p>
-      <p id="aFehler" class="fehler"></p>
+      <p id="aFehler" class="fehler">${esc(meldung)}</p>
     </form></div>`;
   $('#tLogin').onclick = () => seiteAnmeldung('login');
   $('#tReg').onclick = () => seiteAnmeldung('reg');
@@ -231,6 +316,7 @@ function seiteAnmeldung(modus = 'login') {
         if (!data.session) throw new Error('Registrierung angelegt, aber keine Anmeldung möglich. In Supabase muss „Confirm email“ ausgeschaltet sein.');
       } else {
         const { error } = await sb.auth.signInWithPassword({ email: emailVon(n), password: pin });
+        if (error && (error.code === 'user_banned' || /banned/i.test(error.message))) throw new Error(INAKTIV_TEXT);
         if (error) throw new Error('Benutzername oder PIN ist falsch.');
       }
       await start();
@@ -238,79 +324,174 @@ function seiteAnmeldung(modus = 'login') {
   };
 }
 
-// ------------------------------------------------------------------ Einteilungsplan
+// ------------------------------------------------------------------ Einteilung (Übersicht für alle)
+function trainerChips(s) {
+  if (!s.assignments.length) return '<span class="leer">noch niemand</span>';
+  return s.assignments.slice().sort((a, b) => name(a.user_id).localeCompare(name(b.user_id), 'de'))
+    .map((a) => `<span class="chip ${a.user_id === S.me.id ? 'ich-orange' : ''}">${esc(name(a.user_id))}${a.gruppe ? ' · ' + esc(a.gruppe) : ''}</span>`).join('');
+}
 async function seiteEinteilung() {
-  const edit = darfPlanen();
-  const zeigeAuswahl = edit || istBeob();
-  main().innerHTML = '<h1>Einteilungsplan</h1><p class="laden">Lädt …</p>';
+  main().innerHTML = '<h1>Einteilung</h1><p class="laden">Lädt …</p>';
   await ladeProfile();
-  const termine = await ladeTermine(false, zeigeAuswahl);
-  const abw = zeigeAuswahl ? await ladeAbwesenheiten(false) : [];
+  const termine = await ladeTermine(false, false);
+  let html = '<h1>Einteilung</h1>' + zeitraumHtml();
+  if (!termine.length) html += '<p class="leer">Keine Trainings in diesem Zeitraum.</p>';
+  else {
+    html += `<div class="tabelle-scroll"><table class="einteilung"><thead><tr><th>Datum</th><th>Tag</th><th>Uhrzeit</th><th>Ort</th><th>Gruppen</th><th>Trainer:innen</th></tr></thead><tbody>
+      ${termine.map((s) => {
+        const d = vonIso(s.date);
+        return `<tr class="${s.abgesagt ? 'abgesagt' : ''} ${s.assignments.some((a) => a.user_id === S.me.id) ? 'meins' : ''}">
+          <td>${esc(datumText(s.date, false))}</td><td>${WOCHENTAGE[(d.getDay() + 6) % 7]}</td>
+          <td>${zeit(s.start_time)}–${zeit(s.end_time)}</td><td>${esc(s.location)}</td>
+          <td>${esc(s.group_names.join(', ') || '–')}</td>
+          <td>${s.abgesagt ? '<span class="chip nein">abgesagt</span> ' : ''}${trainerChips(s)}
+            ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
+  }
+  main().innerHTML = html;
+  zeitraumBinden(seiteEinteilung);
+}
+
+// ------------------------------------------------------------------ Einteilung planen (Planer:in)
+function meldungenKategorien(s, abw, fix) {
+  const kat = { ja: [], vielleicht: [], nein: [], keine: [] };
+  trainerListe().forEach((p) => {
+    const grund = sperre(abw, fix, p.id, s);
+    const st = grund ? 'nein' : (s.availability.find((a) => a.user_id === p.id) || {}).status;
+    kat[st || 'keine'].push({ id: p.id, grund });
+  });
+  return kat;
+}
+function zeigeMeldungen(s, abw, fix) {
+  const kat = meldungenKategorien(s, abw, fix);
+  const block = (titel, cls, l) => `<h3 class="meld-titel">${titel} (${l.length})</h3><div>${l.length
+    ? l.map((x) => `<span class="chip ${cls}">${esc(name(x.id))}${x.grund ? ' · ' + esc(x.grund) : ''}</span>`).join('') : '<span class="leer">niemand</span>'}</div>`;
+  zeigeModal(`Meldungen · ${terminText(s)}`, `<p class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</p>
+    ${block('Kann', 'ja', kat.ja)}${block('Kann vielleicht', 'vielleicht', kat.vielleicht)}${block('Kann nicht', 'nein', kat.nein)}${block('Noch nicht gemeldet', '', kat.keine)}`);
+}
+
+async function seitePlanen() {
+  const edit = darfPlanen();
+  main().innerHTML = '<h1>Einteilung planen</h1><p class="laden">Lädt …</p>';
+  await ladeProfile();
+  const termine = await ladeTermine(false, true);
+  const [abw, fix] = await Promise.all([ladeAbwesenheiten(false), ladeFix(false)]);
   const ueber = S.me.planner_override;
 
-  let html = '<h1>Einteilungsplan</h1>';
-  if (zeigeAuswahl) {
-    html += `<label class="schalter"><input type="checkbox" id="ueber" ${ueber ? 'checked' : ''}>
-      <span><b>Überschreiben</b> – alle Trainer:innen in der Auswahl anzeigen (nicht nur Zusagen)</span></label>`;
-  }
+  let html = `<h1>Einteilung planen</h1>
+    <label class="schalter"><input type="checkbox" id="ueber" ${ueber ? 'checked' : ''}>
+      <span><b>Überschreiben</b> – alle Trainer:innen in der Auswahl anzeigen (nicht nur Zusagen)</span></label>
+    <p><button id="einzelNeu">+ Einzelnes Training anlegen</button></p><div id="einzelForm"></div>`;
   html += zeitraumHtml();
   if (!termine.length) html += '<p class="leer">Keine Trainings in diesem Zeitraum.</p>';
   termine.forEach((s) => {
     const ein = s.assignments.map((a) => a.user_id);
     const offen = S.offen.has(s.id);
-    html += `<div class="karte termin" data-id="${s.id}">
+    const zusagen = s.availability.filter((a) => a.status === 'ja' && !sperre(abw, fix, a.user_id, s)).length;
+    html += `<div class="karte termin ${s.abgesagt ? 'abgesagt' : ''}" data-id="${s.id}">
       <div class="zeile"><div class="wachsen">
-        <div class="datum">${esc(terminText(s))}</div>
-        <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div></div>
-        <span class="chip ${ein.includes(S.me.id) ? 'ich' : ''}">${ein.length} eingeteilt</span></div>`;
+        <div class="datum">${esc(terminText(s))}${s.training_id ? '' : ' <span class="chip">einzeln</span>'}${s.abgesagt ? ' <span class="chip nein">abgesagt</span>' : ''}</div>
+        <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div>
+        ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div>
+        <span class="chip ja">${zusagen} kann</span>
+        <span class="chip ${ein.includes(S.me.id) ? 'ich' : ''}">${ein.length} eingeteilt</span>
+        <button class="zweit klein-btn" data-meldungen>Meldungen</button></div>`;
     if (offen) {
+      const mehrereGruppen = s.group_names.length >= 2;
       html += '<div class="details">';
-      html += ein.length ? ein.map((u) => `<div class="zeile"><span class="wachsen">${esc(name(u))}${u === S.me.id ? ' (du)' : ''}</span>
-          ${zeigeAuswahl ? `<button class="zweit klein-btn" data-raus="${u}">Austragen</button>` : ''}</div>`).join('')
+      html += ein.length ? s.assignments.map((a) => `<div class="zeile"><span class="wachsen">${esc(name(a.user_id))}${a.user_id === S.me.id ? ' (du)' : ''}</span>
+          ${mehrereGruppen ? `<select data-gruppe="${a.user_id}" style="width:auto" aria-label="Gruppe">
+            <option value="">alle Gruppen</option>${s.group_names.map((g) => `<option ${a.gruppe === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
+          <button class="zweit klein-btn" data-raus="${a.user_id}">Austragen</button></div>`).join('')
         : '<p class="leer">Noch niemand eingeteilt.</p>';
-      if (zeigeAuswahl) {
-        const zusagen = new Set(s.availability.filter((a) => a.status === 'ja').map((a) => a.user_id));
-        const kandidaten = trainerListe().filter((p) => !ein.includes(p.id) &&
-          (ueber || (zusagen.has(p.id) && !abwesend(abw, p.id, s.date))));
-        html += `<label>Trainer:in eintragen</label><select data-rein>
-          <option value="">${kandidaten.length ? '– auswählen –' : (ueber ? 'keine weiteren Trainer:innen' : 'keine Zusagen')}</option>
-          ${kandidaten.map((p) => `<option value="${p.id}">${esc(p.username)}${zusagen.has(p.id) ? ' ✓' : ''}</option>`).join('')}</select>`;
-        if (istAdmin() || istBeob()) html += `<p><button class="zweit klein-btn" data-loeschen>Termin entfernen (z. B. Feiertag)</button></p>`;
-      }
+      const zusagenSet = new Set(s.availability.filter((a) => a.status === 'ja').map((a) => a.user_id));
+      const kandidaten = trainerListe().filter((p) => !ein.includes(p.id) &&
+        (ueber || (zusagenSet.has(p.id) && !sperre(abw, fix, p.id, s))));
+      html += `<label>Trainer:in eintragen</label><select data-rein>
+        <option value="">${kandidaten.length ? '– auswählen –' : (ueber ? 'keine weiteren Trainer:innen' : 'keine Zusagen')}</option>
+        ${kandidaten.map((p) => `<option value="${p.id}">${esc(p.username)}${zusagenSet.has(p.id) ? ' ✓' : ''}${sperre(abw, fix, p.id, s) ? ' (' + sperre(abw, fix, p.id, s) + ')' : ''}</option>`).join('')}</select>
+        <label for="notiz-${s.id}">Notiz zum Training</label>
+        <textarea id="notiz-${s.id}" data-notiz rows="2" placeholder="z. B. Gürtelprüfung, Pratzen mitnehmen …">${esc(s.notiz || '')}</textarea>
+        <div class="zeile" style="margin-top:.5rem">
+          <button class="klein-btn" data-notizok>Notiz speichern</button>
+          <label class="check" style="margin:0 0 0 auto"><input type="checkbox" data-abgesagt ${s.abgesagt ? 'checked' : ''}>Training abgesagt</label>
+          <button class="zweit klein-btn" data-loeschen>Training löschen</button></div>`;
       html += '</div>';
     }
     html += '</div>';
   });
   main().innerHTML = html;
-  zeitraumBinden(seiteEinteilung);
+  zeitraumBinden(seitePlanen);
 
   const ue = $('#ueber');
-  if (ue) ue.onchange = async () => {
+  ue.onchange = async () => {
     if (!edit) { ue.checked = !ue.checked; return nurAnsicht(); }
-    try { await q(sb.rpc('setze_ueberschreiben', { art: 'planer', wert: ue.checked })); S.me.planner_override = ue.checked; seiteEinteilung(); } catch (e) { fehler(e); }
+    try { await q(sb.rpc('setze_ueberschreiben', { art: 'planer', wert: ue.checked })); S.me.planner_override = ue.checked; seitePlanen(); } catch (e) { fehler(e); }
+  };
+  $('#einzelNeu').onclick = async () => {
+    const [orte, gruppen] = await Promise.all([q(sb.from('orte').select('*').order('name')), q(sb.from('groups').select('*').order('name'))]);
+    $('#einzelForm').innerHTML = `<div class="karte"><form id="fEinzel"><h2 style="margin-top:0">Einzelnes Training anlegen</h2>
+      <p class="klein">Für ein zusätzliches Training, das nicht jede Woche stattfindet.</p>
+      <div class="raster">
+        <div><label for="ezDatum">Datum</label><input id="ezDatum" type="date" required value="${heute()}"></div>
+        <div><label for="ezVon">Uhrzeit von</label><input id="ezVon" type="time" required></div>
+        <div><label for="ezBis">Uhrzeit bis</label><input id="ezBis" type="time" required></div>
+      </div>
+      <label for="ezOrt">Ort</label><select id="ezOrt" required><option value="">– Ort auswählen –</option>
+        ${orte.map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select>
+      <label>Gruppe(n)</label>
+      <div>${gruppen.map((g) => `<label class="check"><input type="checkbox" name="ezGr" value="${g.id}">${esc(g.name)}</label>`).join('') || '<span class="leer">keine Gruppen angelegt</span>'}</div>
+      <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="ezAbbr">Abbrechen</button></p></form></div>`;
+    $('#ezAbbr').onclick = () => { $('#einzelForm').innerHTML = ''; };
+    $('#fEinzel').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!edit) return nurAnsicht();
+      const datum = $('#ezDatum').value;
+      try {
+        const id = await q(sb.rpc('termin_anlegen', { p_date: datum, p_start: $('#ezVon').value, p_end: $('#ezBis').value,
+          p_ort: $('#ezOrt').value, p_groups: $$('input[name=ezGr]:checked').map((x) => x.value) }));
+        toast('Training angelegt'); S.zeitraum.anker = vonIso(datum); S.offen.add(id); seitePlanen();
+      } catch (err) { fehler(err); }
+    };
   };
   $$('.termin').forEach((k) => {
     const id = k.dataset.id;
+    const s = termine.find((x) => x.id === id);
     k.addEventListener('click', (e) => {
-      if (e.target.closest('.details')) return;
+      if (e.target.closest('.details') || e.target.closest('[data-meldungen]')) return;
       S.offen.has(id) ? S.offen.delete(id) : S.offen.add(id);
-      seiteEinteilung();
+      seitePlanen();
     });
+    $('[data-meldungen]', k).onclick = () => zeigeMeldungen(s, abw, fix);
     const sel = $('[data-rein]', k);
     if (sel) sel.onchange = async () => {
       if (!sel.value) return;
       if (!edit) { sel.value = ''; return nurAnsicht(); }
-      try { await q(sb.from('assignments').insert({ session_id: id, user_id: sel.value })); seiteEinteilung(); } catch (e) { fehler(e); }
+      try { await q(sb.from('assignments').insert({ session_id: id, user_id: sel.value })); seitePlanen(); } catch (e) { fehler(e); }
     };
+    $$('[data-gruppe]', k).forEach((g) => g.onchange = async () => {
+      if (!edit) { seitePlanen(); return nurAnsicht(); }
+      try { await q(sb.rpc('einteilung_gruppe', { p_session: id, p_user: g.dataset.gruppe, p_gruppe: g.value || null })); toast('Gruppe gespeichert'); } catch (e) { fehler(e); }
+    });
     $$('[data-raus]', k).forEach((b) => b.onclick = async () => {
       if (!edit) return nurAnsicht();
-      try { await q(sb.from('assignments').delete().eq('session_id', id).eq('user_id', b.dataset.raus)); seiteEinteilung(); } catch (e) { fehler(e); }
+      try { await q(sb.from('assignments').delete().eq('session_id', id).eq('user_id', b.dataset.raus)); seitePlanen(); } catch (e) { fehler(e); }
     });
+    const nok = $('[data-notizok]', k);
+    if (nok) nok.onclick = async () => {
+      if (!edit) return nurAnsicht();
+      try { await q(sb.rpc('termin_aendern', { p_id: id, p_abgesagt: null, p_notiz: $('[data-notiz]', k).value })); toast('Notiz gespeichert'); seitePlanen(); } catch (e) { fehler(e); }
+    };
+    const abg = $('[data-abgesagt]', k);
+    if (abg) abg.onchange = async () => {
+      if (!edit) { abg.checked = !abg.checked; return nurAnsicht(); }
+      try { await q(sb.rpc('termin_aendern', { p_id: id, p_abgesagt: abg.checked, p_notiz: $('[data-notiz]', k).value })); toast(abg.checked ? 'Training als abgesagt markiert' : 'Absage zurückgenommen'); seitePlanen(); } catch (e) { fehler(e); }
+    };
     const del = $('[data-loeschen]', k);
     if (del) del.onclick = async () => {
-      if (!istAdmin()) return nurAnsicht();
-      if (!confirm('Diesen einzelnen Termin wirklich entfernen? Einteilungen und Meldungen dazu gehen verloren.')) return;
-      try { await q(sb.from('sessions').delete().eq('id', id)); seiteEinteilung(); } catch (e) { fehler(e); }
+      if (!edit) return nurAnsicht();
+      if (!confirm('Dieses Training wirklich löschen? Einteilungen und Meldungen dazu gehen verloren. (Zum Absagen stattdessen „Training abgesagt“ anhaken.)')) return;
+      try { await q(sb.from('sessions').delete().eq('id', id)); seitePlanen(); } catch (e) { fehler(e); }
     };
   });
 }
@@ -320,17 +501,17 @@ async function seiteVerfuegbarkeit() {
   const darf = istTrainer();
   main().innerHTML = '<h1>Meine Verfügbarkeit</h1><p class="laden">Lädt …</p>';
   const termine = await ladeTermine(false, true);
-  const abw = await ladeAbwesenheiten(true);
+  const [abw, fix] = await Promise.all([ladeAbwesenheiten(true), ladeFix(true)]);
   let html = '<h1>Meine Verfügbarkeit</h1>' + zeitraumHtml();
-  html += '<p class="klein">Tippe auf „Kann“, „Vielleicht“ oder „Kann nicht“. Nochmals tippen entfernt die Angabe. Längere Abwesenheiten trägst du unter „Meine Abwesenheiten“ ein.</p>';
+  html += '<p class="klein">Tippe auf „Kann“, „Vielleicht“ oder „Kann nicht“. Nochmals tippen entfernt die Angabe. Längere Abwesenheiten und fixe Absagen trägst du unter „Abwesenheiten & Absagen“ ein.</p>';
   if (!termine.length) html += '<p class="leer">Keine Trainings in diesem Zeitraum.</p>';
   termine.forEach((s) => {
     const meins = (s.availability.find((a) => a.user_id === S.me.id) || {}).status;
-    const weg = abwesend(abw, S.me.id, s.date);
+    const weg = s.abgesagt ? 'Training abgesagt' : sperre(abw, fix, S.me.id, s);
     html += `<div class="karte"><div class="zeile"><div class="wachsen">
       <div class="datum">${esc(terminText(s))}</div>
       <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div></div>
-      ${weg ? '<span class="chip nein">abwesend</span>' : `<div class="status-btns" data-id="${s.id}">
+      ${weg ? `<span class="chip nein">${esc(weg)}</span>` : `<div class="status-btns" data-id="${s.id}">
         ${['ja', 'vielleicht', 'nein'].map((st) => `<button class="${st} ${meins === st ? 'an' : ''}" data-st="${st}">${STATUSNAME[st]}</button>`).join('')}</div>`}
       </div></div>`;
   });
@@ -351,7 +532,12 @@ async function seiteVerfuegbarkeit() {
 async function seiteAbwesenheiten() {
   const darf = istTrainer();
   const liste = await q(sb.from('absences').select('*').eq('user_id', S.me.id).order('date_from', { ascending: false }));
-  main().innerHTML = `<h1>Meine Abwesenheiten</h1>
+  main().innerHTML = `<h1>Abwesenheiten & Absagen</h1>
+    <h2>Fixe Absagen</h2>
+    <p class="hinweis">Für Trainingszeiten, zu denen du <b>nie</b> kannst, z. B. jeden Dienstag um 17:00 Uhr. Du giltst dann bei allen Trainings
+      an diesem Wochentag zu dieser Uhrzeit als „kann nicht“. Fixe Absagen müssen alle 6 Monate bestätigt werden, sonst verfallen sie.</p>
+    <div class="karte" id="fixBox"><p class="laden">Lädt …</p></div>
+    <h2>Längere Abwesenheit eintragen</h2>
     <div class="karte"><form id="fAbw">
       <div class="raster">
         <div><label for="abVon">Von (inklusive)</label><input type="date" id="abVon" required></div>
@@ -360,9 +546,10 @@ async function seiteAbwesenheiten() {
       <label for="abNotiz">Notiz (optional)</label><input id="abNotiz" maxlength="200" placeholder="z. B. Urlaub">
       <p><button type="submit">Abwesenheit eintragen</button></p></form></div>
     <p class="hinweis">In diesem Zeitraum giltst du bei allen Trainings als nicht verfügbar. Für Veranstaltungen kannst du dich trotzdem anmelden.</p>
-    <h2>Eingetragen</h2>
+    <h2>Eingetragene Abwesenheiten</h2>
     ${liste.length ? liste.map((a) => `<div class="karte zeile"><div class="wachsen"><b>${esc(datumText(a.date_from))} – ${esc(datumText(a.date_to))}</b>
       <div class="klein">${esc(a.note || '')}</div></div><button class="zweit klein-btn" data-del="${a.id}">Löschen</button></div>`).join('') : '<p class="leer">Keine Abwesenheiten eingetragen.</p>'}`;
+  fixEditor($('#fixBox'), true);
   $('#abVon').onchange = () => { if (!$('#abBis').value) $('#abBis').value = $('#abVon').value; };
   $('#fAbw').onsubmit = async (e) => {
     e.preventDefault();
@@ -380,11 +567,11 @@ async function seiteAbwesenheiten() {
 // ------------------------------------------------------------------ Meine Übersicht
 async function seiteUebersicht() {
   main().innerHTML = '<h1>Meine Übersicht</h1><p class="laden">Lädt …</p>';
-  const ein = await q(sb.from('assignments').select('klasse, sessions!inner(id, date, start_time, end_time, location, group_names, prae_saetze, archived)').eq('user_id', S.me.id));
+  const ein = await q(sb.from('assignments').select('klasse, betrag, gruppe, sessions!inner(id, date, start_time, end_time, location, group_names, archived, abgesagt)').eq('user_id', S.me.id));
   const reg = await q(sb.from('event_registrations').select('events!inner(id, name, date, start_time, end_time, location, prae)').eq('user_id', S.me.id));
   const h = heute();
   const eintraege = [
-    ...ein.map(({ klasse, sessions: s }) => ({ datum: s.date, art: 'Training', titel: s.group_names.join(', ') || 'Training', zeit: `${zeit(s.start_time)}–${zeit(s.end_time)}`, ort: s.location, prae: satz(s, klasse || S.me.trainerklasse) })),
+    ...ein.map(({ betrag, gruppe, sessions: s }) => ({ datum: s.date, art: s.abgesagt ? 'Training (abgesagt)' : 'Training', titel: (s.group_names.join(', ') || 'Training') + (gruppe ? ` – du: ${gruppe}` : ''), zeit: `${zeit(s.start_time)}–${zeit(s.end_time)}`, ort: s.location, prae: s.abgesagt ? 0 : (betrag ?? (klasse(S.me.trainerklasse) || {}).prae) })),
     ...reg.map(({ events: e }) => ({ datum: e.date, art: 'Veranstaltung', titel: e.name, zeit: e.start_time ? `${zeit(e.start_time)}${e.end_time ? '–' + zeit(e.end_time) : ''}` : '', ort: e.location, prae: e.prae })),
   ];
   const kommend = eintraege.filter((x) => !x.datum || x.datum >= h).sort((a, b) => (a.datum || '9999').localeCompare(b.datum || '9999'));
@@ -392,8 +579,38 @@ async function seiteUebersicht() {
   const tabelle = (l) => l.length ? `<table><thead><tr><th>Datum</th><th>Art</th><th>Was</th><th>Ort</th><th>PRAE</th></tr></thead><tbody>
     ${l.map((x) => `<tr><td>${esc(datumText(x.datum))}<div class="klein">${esc(x.zeit)}</div></td><td>${esc(x.art)}</td><td>${esc(x.titel)}</td><td>${esc(x.ort || '')}</td><td>${euro(x.prae)}</td></tr>`).join('')}
     </tbody></table>` : '<p class="leer">Keine Einträge.</p>';
-  main().innerHTML = `<h1>Meine Übersicht</h1><h2>Kommende Trainings und Veranstaltungen</h2>${tabelle(kommend)}
+  main().innerHTML = `<h1>Meine Übersicht</h1>
+    <div class="karte" id="kalBox"><p class="laden">Kalender-Link wird geladen …</p></div>
+    <h2>Kommende Trainings und Veranstaltungen</h2>${tabelle(kommend)}
     <h2>Vergangene Trainings und Veranstaltungen</h2>${tabelle(vergangen)}`;
+  kalenderBox($('#kalBox'));
+}
+
+// Persönlicher Kalender-Link (iCal-Abo)
+async function kalenderBox(box, neu = false) {
+  try {
+    if (neu) await q(sb.from('kalender_tokens').delete().eq('user_id', S.me.id));
+    let t = await q(sb.from('kalender_tokens').select('token').eq('user_id', S.me.id).maybeSingle());
+    if (!t) t = await q(sb.from('kalender_tokens').insert({ user_id: S.me.id }).select('token').single());
+    const url = `${CFG.SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/kalender?token=${t.token}`;
+    const webcal = url.replace(/^https?:/, 'webcal:');
+    box.innerHTML = `<b>📅 Meine Trainings im eigenen Kalender</b>
+      <p class="klein">Abonniere diesen Link in deiner Kalender-App. Neue Einteilungen, Änderungen und Absagen erscheinen dann automatisch.
+        Wie oft aktualisiert wird, bestimmt die Kalender-App (iPhone meist stündlich, Google Kalender alle paar Stunden).</p>
+      <div class="zeile"><input readonly value="${esc(url)}" id="kalUrl" style="flex:1;min-width:12rem">
+        <button class="klein-btn" id="kalKopie">Link kopieren</button>
+        <a class="btn klein-btn" href="${esc(webcal)}">Kalender abonnieren</a></div>
+      <details class="klein" style="margin-top:.5rem"><summary>So geht's</summary>
+        <p><b>iPhone/iPad:</b> „Kalender abonnieren“ antippen → „Abonnieren“.<br>
+        <b>Google Kalender:</b> Link kopieren → am Computer calendar.google.com → links „Weitere Kalender +“ → „Per URL“ → Link einfügen.<br>
+        <b>Outlook:</b> Kalender → „Kalender hinzufügen“ → „Aus dem Internet abonnieren“ → Link einfügen.</p>
+        <p>Der Link ist persönlich. Wenn du glaubst, dass ihn jemand anderer hat: <button class="zweit klein-btn" id="kalNeu">Neuen Link erzeugen</button> (der alte funktioniert dann nicht mehr).</p>
+      </details>`;
+    $('#kalKopie').onclick = async () => {
+      try { await navigator.clipboard.writeText(url); toast('Link kopiert'); } catch { $('#kalUrl').select(); toast('Bitte den markierten Link kopieren.'); }
+    };
+    $('#kalNeu').onclick = () => { if (confirm('Neuen Kalender-Link erzeugen? Der alte Link funktioniert danach nicht mehr.')) kalenderBox(box, true); };
+  } catch (e) { box.innerHTML = `<p class="fehler">Kalender-Link konnte nicht geladen werden: ${esc(e.message || e)}</p>`; }
 }
 
 // ------------------------------------------------------------------ Veranstaltungen
@@ -402,6 +619,7 @@ async function seiteVeranstaltungen(bearbeiteId) {
   const zeigePlaner = planer || istBeob();
   await ladeProfile();
   const evs = await q(sb.from('events').select('*, event_registrations(user_id)').order('date', { ascending: true, nullsFirst: false }));
+  const orteVorschlag = zeigePlaner ? await q(sb.from('orte').select('name').order('name')) : [];
   const h = heute();
   let html = '<h1>Veranstaltungen</h1>';
   if (zeigePlaner) html += `<p><button id="evNeu">+ Neue Veranstaltung</button></p><div id="evForm"></div>`;
@@ -442,7 +660,8 @@ async function seiteVeranstaltungen(bearbeiteId) {
         <div><label for="evVon">Uhrzeit von</label><input id="evVon" type="time" value="${zeit(ev.start_time)}"></div>
         <div><label for="evBis">Uhrzeit bis</label><input id="evBis" type="time" value="${zeit(ev.end_time)}"></div>
       </div>
-      <label for="evOrt">Ort</label><input id="evOrt" value="${esc(ev.location || '')}">
+      <label for="evOrt">Ort (frei eingeben oder Trainingsort wählen)</label><input id="evOrt" list="evOrte" value="${esc(ev.location || '')}">
+      <datalist id="evOrte">${orteVorschlag.map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
       <label for="evInfo">Infos</label><textarea id="evInfo" rows="3">${esc(ev.info || '')}</textarea>
       <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="evAbbr">Abbrechen</button></p></form></div>`;
     $('#evAbbr').onclick = () => { $('#evForm').innerHTML = ''; };
@@ -512,6 +731,7 @@ window.addEventListener('hashchange', praeLinkEntfernen);
 
 async function seitePrae() {
   praeLinkEntfernen();
+  await ladeKlassen();
   const vor = new Date(); vor.setDate(1); vor.setMonth(vor.getMonth() - 1);
   main().innerHTML = `<h1>PRAE-Dokument erstellen</h1>
     <div class="karte">
@@ -536,28 +756,30 @@ async function seitePrae() {
     const erg = $('#praeErgebnis');
     erg.innerHTML = '<p class="laden">Wird erstellt …</p>';
     try {
-      const ein = await q(sb.from('assignments').select('klasse, sessions!inner(date, prae_saetze)').eq('user_id', S.me.id)
+      const ein = await q(sb.from('assignments').select('betrag, sessions!inner(date, abgesagt)').eq('user_id', S.me.id).eq('sessions.abgesagt', false)
         .gte('sessions.date', von).lte('sessions.date', grenze));
       const reg = await q(sb.from('event_registrations').select('events!inner(name, date, prae)').eq('user_id', S.me.id)
         .gte('events.date', von).lte('events.date', bis));
       const prof = (await q(sb.from('prae_profile').select('*').eq('user_id', S.me.id).maybeSingle())) || {};
       const tage = {};
       const plus = (datum, betrag) => { const t = Number(datum.slice(8, 10)); tage[t] = Math.round(((tage[t] || 0) + Number(betrag)) * 100) / 100; };
-      let ohneKlasse = 0;
-      ein.forEach(({ klasse, sessions: s }) => {
-        const k = klasse || S.me.trainerklasse;
-        if (!k) ohneKlasse++;
-        plus(s.date, satz(s, k));
+      let ohneBetrag = 0;
+      const aktuell = klasse(S.me.trainerklasse);
+      ein.forEach(({ betrag, sessions: s }) => {
+        if (betrag === null || betrag === undefined) { ohneBetrag++; betrag = aktuell ? aktuell.prae : 0; }
+        plus(s.date, betrag);
       });
       reg.forEach(({ events: ev }) => plus(ev.date, ev.prae));
       if (!Object.keys(tage).length) { erg.innerHTML = '<p class="warnung">In diesem Monat gibt es keine Einsätze. Es wurde kein PDF erstellt.</p>'; return; }
 
       const vorlage = await (await fetch('prae-vorlage.pdf')).arrayBuffer();
-      const { bytes, summe, dateiname } = await PraePdf.erstellePraePdf(PDFLib, vorlage, { jahr, monat, tage, profil: prof });
+      const { bytes, summe, dateiname } = await PraePdf.erstellePraePdf(PDFLib, vorlage, { jahr, monat, tage, profil: { ...prof, iban: null, bic: null, verein: VEREIN } });
       const warn = [];
       Object.entries(tage).forEach(([t, b]) => { if (b > 120) warn.push(`${t}. ${PraePdf.MONATE[monat - 1]}: ${euro(b)} (Tageshöchstsatz 120 €)`); });
       if (summe > 720) warn.push(`Monatssumme ${euro(summe)} (Höchstgrenze 720 €)`);
-      if (ohneKlasse) warn.push(`Bei ${ohneKlasse} Training(s) ist keine Trainerklasse bekannt. Es wurde der Satz der Klasse 1 verwendet. Bitte die Trainerklasse im Profil eintragen.`);
+      if (ohneBetrag) warn.push(aktuell
+        ? `Bei ${ohneBetrag} Training(s) war beim Eintragen keine Trainerklasse hinterlegt. Es wurde dein aktueller Satz (${euro(aktuell.prae)}) verwendet.`
+        : `Bei ${ohneBetrag} Training(s) ist keine Trainerklasse bekannt. Dafür wurden 0 € eingetragen. Bitte die Trainerklasse im Profil eintragen.`);
 
       erg.innerHTML = `<p><b>${PraePdf.MONATE[monat - 1]} ${jahr}:</b> ${Object.keys(tage).length} Einsatztage, Summe ${euro(summe)}</p>
         <p class="klein">${Object.keys(tage).sort((a, b) => a - b).map((t) => `${t}.: ${euro(tage[t])}`).join(' · ')}</p>
@@ -582,7 +804,7 @@ async function seiteProfil() {
     <div class="karte"><b>${esc(S.me.username)}</b><div class="klein">Rollen: ${S.me.roles.length ? S.me.roles.map((r) => ROLLENNAME[r]).join(', ') : 'noch keine – ein:e Admin muss dich freischalten.'}</div></div>
     <h2>Trainerklasse</h2>
     <div class="karte"><form id="fKlasse">
-      <label for="pKlasse" style="margin-top:0">Deine Trainerklasse bestimmt den PRAE-Satz pro Training</label>
+      <label for="pKlasse" style="margin-top:0">Deine Trainerklasse bestimmt den PRAE-Satz pro Training${klasse(S.me.trainerklasse) ? ` (derzeit ${euro(klasse(S.me.trainerklasse).prae)})` : ''}</label>
       <select id="pKlasse" required>${S.me.trainerklasse ? '' : '<option value="">– bitte auswählen –</option>'}${klasseOptionen(S.me.trainerklasse)}</select>
       <p class="klein">Eine Änderung gilt für alle Trainings ab heute. Bereits vergangene Trainings behalten die bisherige Klasse.</p>
       <p><button type="submit">Trainerklasse speichern</button></p></form></div>
@@ -610,8 +832,6 @@ async function seiteProfil() {
       <div>${radio('einfachbezug', [['ja', 'Ja (Einfachbezug)'], ['nein', 'Nein (Mehrfachbezug)'], ['', 'keine Angabe']])}</div>
       <label>Zahlungsmodalität</label>
       <div>${radio('zahlungsart', [['ueberweisung', 'Überweisung'], ['bar', 'Bar'], ['', 'keine Angabe']])}</div>
-      <div class="raster">${txt('iban', 'IBAN')}${txt('bic', 'BIC')}</div>
-      ${txt('verein', 'Name des Vereins / Verbands')}
       <p><button type="submit">Angaben speichern</button></p></form></div>`;
 
   $('#fKlasse').onsubmit = async (e) => {
@@ -636,7 +856,7 @@ async function seiteProfil() {
       svnr_ausland: wert('svnr_ausland'), adresse: wert('adresse'), verwendungszweck: wert('verwendungszweck'),
       taetigkeiten: $$('input[name=taet]:checked').map((x) => x.value),
       nebenberuf: r('nebenberuf'), einfachbezug: r('einfachbezug'), zahlungsart: r('zahlungsart'),
-      iban: wert('iban'), bic: wert('bic'), verein: wert('verein'), updated_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
     };
     try { await q(sb.from('prae_profile').upsert(d)); toast('Gespeichert'); } catch (err) { fehler(err); }
   };
@@ -647,7 +867,7 @@ async function seitePlanung() {
   main().innerHTML = '<h1>Verfügbarkeitsübersicht</h1><p class="laden">Lädt …</p>';
   await ladeProfile();
   const termine = await ladeTermine(false, true);
-  const abw = await ladeAbwesenheiten(false);
+  const [abw, fix] = await Promise.all([ladeAbwesenheiten(false), ladeFix(false)]);
   const trainer = trainerListe();
   let html = '<h1>Verfügbarkeitsübersicht</h1>' + zeitraumHtml();
   if (!termine.length) html += '<p class="leer">Keine Trainings in diesem Zeitraum.</p>';
@@ -655,19 +875,19 @@ async function seitePlanung() {
     const kat = { eingeteilt: [], ja: [], vielleicht: [], nein: [], keine: [] };
     s.assignments.forEach((a) => kat.eingeteilt.push(a.user_id));
     trainer.forEach((p) => {
-      const st = abwesend(abw, p.id, s.date) ? 'nein' : (s.availability.find((a) => a.user_id === p.id) || {}).status;
+      const st = sperre(abw, fix, p.id, s) ? 'nein' : (s.availability.find((a) => a.user_id === p.id) || {}).status;
       kat[st || 'keine'].push(p.id);
     });
     const offen = S.offen.has('p' + s.id);
     html += `<div class="karte termin" data-id="${s.id}"><div class="zeile"><div class="wachsen">
-      <div class="datum">${esc(terminText(s))}</div><div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div></div>
+      <div class="datum">${esc(terminText(s))}${s.abgesagt ? ' <span class="chip nein">abgesagt</span>' : ''}</div><div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div></div>
       <div class="zahlen"><span class="chip ich">${kat.eingeteilt.length} eingeteilt</span><span class="chip ja">${kat.ja.length} kann</span>
       <span class="chip vielleicht">${kat.vielleicht.length} vielleicht</span><span class="chip nein">${kat.nein.length} kann nicht</span>
       <span class="chip">${kat.keine.length} keine Angabe</span></div></div>`;
     if (offen) {
       const zeile = (t, ids, extra = () => '') => `<p><b>${t}:</b> ${ids.length ? ids.map((u) => `<span class="chip">${esc(name(u))}${extra(u)}</span>`).join('') : '<span class="leer">–</span>'}</p>`;
       html += `<div class="details">${zeile('Eingeteilt', kat.eingeteilt)}${zeile('Kann', kat.ja)}${zeile('Vielleicht', kat.vielleicht)}
-        ${zeile('Kann nicht', kat.nein, (u) => (abwesend(abw, u, s.date) ? ' (abwesend)' : ''))}${zeile('Keine Angabe', kat.keine)}</div>`;
+        ${zeile('Kann nicht', kat.nein, (u) => (sperre(abw, fix, u, s) ? ' (' + sperre(abw, fix, u, s) + ')' : ''))}${zeile('Keine Angabe', kat.keine)}</div>`;
     }
     html += '</div>';
   });
@@ -685,6 +905,7 @@ async function seitePlanung() {
 async function seiteArchiv() {
   main().innerHTML = '<h1>Archiv</h1><p class="laden">Lädt …</p>';
   await ladeProfile();
+  await ladeKlassen();
   const admin = istAdmin();
   const ueber = admin && S.me.archive_override;
   const termine = await ladeTermine(true, false);
@@ -692,6 +913,7 @@ async function seiteArchiv() {
   if (admin || istBeob()) {
     html += `<label class="schalter"><input type="checkbox" id="archUeber" ${S.me.archive_override && admin ? 'checked' : ''}>
       <span><b>Überschreiben</b> – Archiv bearbeiten</span></label>`;
+    if (ueber || istBeob()) html += `<p><button id="archNeu">+ Vergangenes Training hinzufügen</button></p><div id="archForm"></div>`;
   } else html += '<p class="hinweis">Das Archiv kann nur von Admins bearbeitet werden.</p>';
   html += zeitraumHtml();
   if (!termine.length) html += '<p class="leer">Keine archivierten Trainings in diesem Zeitraum.</p>';
@@ -703,9 +925,9 @@ async function seiteArchiv() {
       <div class="datum">${esc(terminText(s))}</div><div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div></div>
       <span class="chip">${ein.length} eingeteilt</span></div>`;
     if (offen) {
-      const klasseVon = (u) => (s.assignments.find((a) => a.user_id === u) || {}).klasse;
+      const ass = (u) => s.assignments.find((a) => a.user_id === u) || {};
       html += '<div class="details">' + (ein.length ? ein.map((u) => `<div class="zeile"><span class="wachsen">${esc(name(u))}
-        <span class="klein">· ${klasseVon(u) ? 'Klasse ' + klasseVon(u) : 'ohne Klasse'} · ${euro(satz(s, klasseVon(u)))}</span></span>
+        <span class="klein">· ${esc(klasse(ass(u).klasse) ? klasse(ass(u).klasse).name : 'ohne Trainerklasse')} · ${ass(u).betrag == null ? 'kein Betrag' : euro(ass(u).betrag)}</span></span>
         ${zeigeEdit ? `<button class="zweit klein-btn" data-raus="${u}">Austragen</button>` : ''}</div>`).join('') : '<p class="leer">Niemand eingeteilt.</p>');
       if (zeigeEdit) {
         html += `<label>Trainer:in eintragen</label><select data-rein><option value="">– auswählen –</option>
@@ -718,6 +940,56 @@ async function seiteArchiv() {
   });
   main().innerHTML = html;
   zeitraumBinden(seiteArchiv);
+  const neu = $('#archNeu');
+  if (neu) neu.onclick = async () => {
+    const gruppen = await q(sb.from('groups').select('*').order('name'));
+    const vorlagen = await q(sb.from('trainings').select('*, orte(name), training_groups(group_id)').order('weekday').order('start_time'));
+    const orte = await q(sb.from('orte').select('*').order('name'));
+    const gestern = iso(plusTage(new Date(), -1));
+    $('#archForm').innerHTML = `<div class="karte"><form id="fArch"><h2 style="margin-top:0">Vergangenes Training hinzufügen</h2>
+      ${vorlagen.length ? `<label for="arVorlage">Werte aus einem bestehenden Training übernehmen (optional)</label>
+        <select id="arVorlage"><option value="">– keine Vorlage –</option>${vorlagen.map((t) => `<option value="${t.id}">${WOCHENTAGE[t.weekday - 1]} ${zeit(t.start_time)}–${zeit(t.end_time)} · ${esc(t.orte?.name || '')}</option>`).join('')}</select>` : ''}
+      <div class="raster">
+        <div><label for="arDatum">Datum</label><input id="arDatum" type="date" required max="${heute()}" value="${gestern}"></div>
+        <div><label for="arVon">Uhrzeit von</label><input id="arVon" type="time" required></div>
+        <div><label for="arBis">Uhrzeit bis</label><input id="arBis" type="time" required></div>
+      </div>
+      <label for="arOrt">Ort</label><select id="arOrt" required><option value="">– Ort auswählen –</option>
+        ${orte.map((o) => `<option value="${esc(o.name)}">${esc(o.name)}</option>`).join('')}</select>
+      <label>Welche Gruppe(n) haben trainiert?</label>
+      <div>${gruppen.map((g) => `<label class="check"><input type="checkbox" name="arGr" value="${g.id}">${esc(g.name)}</label>`).join('') || '<span class="leer">keine Gruppen angelegt</span>'}</div>
+      <p class="klein">Der PRAE-Betrag ergibt sich aus der Trainerklasse der eingetragenen Trainer:innen.</p>
+      <p class="klein">Nach dem Speichern springt die Ansicht zum gewählten Datum. Dort trägst du die Trainer:innen ein.</p>
+      <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="arAbbr">Abbrechen</button></p></form></div>`;
+    $('#arAbbr').onclick = () => { $('#archForm').innerHTML = ''; };
+    const vs = $('#arVorlage');
+    if (vs) vs.onchange = () => {
+      const t = vorlagen.find((x) => x.id === vs.value);
+      if (!t) return;
+      $('#arVon').value = zeit(t.start_time); $('#arBis').value = zeit(t.end_time); $('#arOrt').value = t.orte?.name || '';
+      const gew = t.training_groups.map((x) => x.group_id);
+      $$('input[name=arGr]').forEach((cb) => { cb.checked = gew.includes(cb.value); });
+      // Datum auf den letzten passenden Wochentag setzen
+      let d = plusTage(new Date(), -1);
+      while (((d.getDay() + 6) % 7) + 1 !== t.weekday) d = plusTage(d, -1);
+      $('#arDatum').value = iso(d);
+    };
+    $('#fArch').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!ueber) return nurAnsicht();
+      const datum = $('#arDatum').value;
+      try {
+        const id = await q(sb.rpc('archiv_termin_anlegen', {
+          p_date: datum, p_start: $('#arVon').value, p_end: $('#arBis').value, p_location: $('#arOrt').value,
+          p_groups: $$('input[name=arGr]:checked').map((x) => x.value),
+        }));
+        toast('Training im Archiv angelegt');
+        S.zeitraum.anker = vonIso(datum); S.offen.add('a' + id);
+        seiteArchiv();
+      } catch (err) { fehler(err); }
+    };
+    $('#archForm').scrollIntoView({ behavior: 'smooth' });
+  };
   const au = $('#archUeber');
   if (au) au.onchange = async () => {
     if (!admin) { au.checked = !au.checked; return nurAnsicht(); }
@@ -753,16 +1025,32 @@ async function seiteArchiv() {
 async function seiteBenutzer() {
   const admin = istAdmin();
   await ladeProfile();
+  await ladeKlassen();
   main().innerHTML = `<h1>Benutzer:innen & Rollen</h1>
-    <p class="klein">Neue Benutzer:innen haben keine Rollen. Häkchen setzen speichert sofort.</p>
-    <table><thead><tr><th>Benutzername</th><th>Klasse</th>${ROLLEN.map(([, l]) => `<th>${l}</th>`).join('')}<th></th></tr></thead><tbody>
-    ${S.profile.map((p) => `<tr data-id="${p.id}"><td>${esc(p.username)}${p.roles.length ? '' : ' <span class="chip nein">neu</span>'}</td>
-      <td title="${esc(klasseText(p.trainerklasse))}">${p.trainerklasse || '–'}</td>
+    <p class="klein">Neue Benutzer:innen sind automatisch Trainer:in. Häkchen setzen speichert sofort.
+      Inaktive Personen können sich nicht mehr anmelden und erscheinen nur noch im Archiv und hier.</p>
+    <div class="tabelle-scroll"><table><thead><tr><th>Benutzername</th><th>Aktiv</th><th>Trainerklasse</th>${ROLLEN.map(([, l]) => `<th>${l}</th>`).join('')}<th></th></tr></thead><tbody>
+    ${S.profile.slice().sort((a, b) => (b.aktiv !== false) - (a.aktiv !== false) || a.username.localeCompare(b.username, 'de')).map((p) => `<tr data-id="${p.id}" class="${p.aktiv === false ? 'inaktiv' : ''}">
+      <td>${esc(p.username)}${p.created_at > (S.vorher || '') && p.id !== S.me.id ? ' <span class="chip ja">neu</span>' : ''}</td>
+      <td><input type="checkbox" data-aktiv ${p.aktiv !== false ? 'checked' : ''} aria-label="aktiv"></td>
+      <td class="klein">${klasse(p.trainerklasse) ? esc(klasse(p.trainerklasse).name) : '–'}</td>
       ${ROLLEN.map(([r]) => `<td><input type="checkbox" data-rolle="${r}" ${p.roles.includes(r) ? 'checked' : ''} aria-label="${ROLLENNAME[r]}"></td>`).join('')}
       <td><button class="zweit klein-btn" data-reset>PIN zurücksetzen</button></td></tr>`).join('')}
-    </tbody></table>`;
+    </tbody></table></div>`;
   $$('tr[data-id]').forEach((tr) => {
     const id = tr.dataset.id;
+    const ak = $('[data-aktiv]', tr);
+    ak.onchange = async () => {
+      if (!admin) { ak.checked = !ak.checked; return nurAnsicht(); }
+      const aktiv = ak.checked;
+      if (!aktiv && !confirm(`${name(id)} inaktiv schalten? Die Person kann sich nicht mehr anmelden. Ihre zukünftigen Einteilungen, Meldungen und Veranstaltungs-Anmeldungen werden entfernt.`)) { ak.checked = true; return; }
+      try {
+        const { data, error } = await sb.functions.invoke('reset-pin', { body: { user_id: id, aktion: aktiv ? 'aktiv' : 'inaktiv' } });
+        if (error) throw error;
+        if (data?.error) throw new Error(data.error);
+        toast(`${name(id)} ist jetzt ${aktiv ? 'aktiv' : 'inaktiv'}`); seiteBenutzer();
+      } catch (e) { ak.checked = !aktiv; fehler(e); }
+    };
     $$('[data-rolle]', tr).forEach((cb) => cb.onchange = async () => {
       if (!admin) { cb.checked = !cb.checked; return nurAnsicht(); }
       const rollen = $$('[data-rolle]', tr).filter((x) => x.checked).map((x) => x.dataset.rolle);
@@ -773,7 +1061,7 @@ async function seiteBenutzer() {
       if (!admin) return nurAnsicht();
       if (!confirm(`PIN von ${name(id)} auf 000000 zurücksetzen?`)) return;
       try {
-        const { data, error } = await sb.functions.invoke('reset-pin', { body: { user_id: id } });
+        const { data, error } = await sb.functions.invoke('reset-pin', { body: { user_id: id, aktion: 'reset' } });
         if (error) throw error;
         if (data?.error) throw new Error(data.error);
         toast(`PIN von ${name(id)} ist jetzt 000000`);
@@ -814,16 +1102,18 @@ async function seiteGruppen() {
 async function seiteTrainings(bearbeiteId) {
   const admin = istAdmin();
   const gruppen = await q(sb.from('groups').select('*').order('name'));
-  const trainings = await q(sb.from('trainings').select('*, training_groups(group_id)').order('weekday').order('start_time'));
+  const trainings = await q(sb.from('trainings').select('*, orte(name), training_groups(group_id)').order('weekday').order('start_time'));
+  const orte = await q(sb.from('orte').select('*').order('name'));
   const jahr = new Date().getFullYear();
   const gname = (id) => (gruppen.find((g) => g.id === id) || {}).name || '?';
   main().innerHTML = `<h1>Trainings</h1>
-    <p class="hinweis">Ein angelegtes Training wird ab heute jede Woche bis Jahresende in die Einteilung übernommen.
+    <p class="hinweis">Die PRAE pro Training legst du unter „Trainerklassen“ fest.
+      Ein angelegtes Training wird ab heute jede Woche bis Jahresende in die Einteilung übernommen.
       Änderungen gelten für alle zukünftigen Termine. Vergangene und archivierte Termine bleiben unverändert.</p>
     <p><button id="trNeu">+ Neues Training</button></p><div id="trForm"></div>
-    ${trainings.length ? `<table><thead><tr><th>Wochentag</th><th>Zeit</th><th>Ort</th><th>Gruppen</th><th>PRAE je Klasse 1/2/3/4</th><th></th></tr></thead><tbody>
+    ${trainings.length ? `<table><thead><tr><th>Wochentag</th><th>Zeit</th><th>Ort</th><th>Gruppen</th><th></th></tr></thead><tbody>
       ${trainings.map((t) => `<tr data-id="${t.id}"><td>${WOCHENTAGE[t.weekday - 1]}</td><td>${zeit(t.start_time)}–${zeit(t.end_time)}</td>
-        <td>${esc(t.location)}</td><td>${esc(t.training_groups.map((x) => gname(x.group_id)).join(', '))}</td><td>${t.prae_saetze.map((x) => euro(x)).join(' / ')}</td>
+        <td>${esc(t.orte?.name || '')}</td><td>${esc(t.training_groups.map((x) => gname(x.group_id)).join(', '))}</td>
         <td><button class="zweit klein-btn" data-bearb>Bearbeiten</button> <button class="zweit klein-btn" data-loe>Löschen</button></td></tr>`).join('')}
       </tbody></table>` : '<p class="leer">Noch keine Trainings.</p>'}
     <h2>Neues Jahr</h2>
@@ -838,10 +1128,9 @@ async function seiteTrainings(bearbeiteId) {
         <div><label for="trVon">Uhrzeit von</label><input id="trVon" type="time" required value="${zeit(t.start_time)}"></div>
         <div><label for="trBis">Uhrzeit bis</label><input id="trBis" type="time" required value="${zeit(t.end_time)}"></div>
       </div>
-      <label>PRAE pro Einsatz je Trainerklasse (€)</label>
-      <div class="raster" style="align-items:end">${KLASSEN.map((k, i) => `<div><label for="trSatz${i}" class="klein" style="margin-top:0">Klasse ${i + 1}: ${esc(k)}</label>
-        <input id="trSatz${i}" type="number" min="0" step="0.01" required value="${(t.prae_saetze || [])[i] ?? 17}"></div>`).join('')}</div>
-      <label for="trOrt">Ort</label><input id="trOrt" required value="${esc(t.location || '')}">
+      <label for="trOrt">Ort</label><select id="trOrt" required><option value="">– Ort auswählen –</option>
+        ${orte.map((o) => `<option value="${o.id}" ${t.ort_id === o.id ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
+      ${orte.length ? '' : '<p class="klein fehler">Lege zuerst unter „Trainingsorte“ einen Ort an.</p>'}
       <label>Welche Gruppe(n) trainieren?</label>
       <div>${gruppen.length ? gruppen.map((g) => `<label class="check"><input type="checkbox" name="trGr" value="${g.id}" ${gew.includes(g.id) ? 'checked' : ''}>${esc(g.name)}</label>`).join('') : '<span class="leer">Lege zuerst unter „Gruppen“ Gruppen an.</span>'}</div>
       <label for="trJahr">Termine erzeugen für das Kalenderjahr</label><input id="trJahr" type="number" value="${jahr}" min="${jahr}" style="max-width:8rem">
@@ -854,7 +1143,7 @@ async function seiteTrainings(bearbeiteId) {
       try {
         await q(sb.rpc('speichere_training', {
           p_id: t.id || null, p_weekday: Number($('#trWt').value), p_start: $('#trVon').value, p_end: $('#trBis').value,
-          p_location: $('#trOrt').value.trim(), p_saetze: [0, 1, 2, 3].map((i) => Number($('#trSatz' + i).value)),
+          p_ort: $('#trOrt').value,
           p_groups: $$('input[name=trGr]:checked').map((x) => x.value), p_jahr: Number($('#trJahr').value),
         }));
         toast('Training gespeichert'); seiteTrainings();
@@ -879,23 +1168,176 @@ async function seiteTrainings(bearbeiteId) {
   };
 }
 
+// ------------------------------------------------------------------ Trainingsorte (Admin)
+async function seiteOrte() {
+  const admin = istAdmin();
+  const orte = await q(sb.from('orte').select('*').order('name'));
+  main().innerHTML = `<h1>Trainingsorte</h1>
+    <p class="klein">Diese Orte stehen beim Anlegen von Trainings zur Auswahl. Eine Umbenennung gilt auch für alle offenen Termine.</p>
+    <div class="karte"><form id="fOrt" class="zeile"><input id="ortName" placeholder="Name des Ortes, z. B. Turnsaal Volksschule" required style="flex:1">
+      <button type="submit">Anlegen</button></form></div>
+    ${orte.length ? orte.map((o) => `<div class="karte zeile" data-id="${o.id}"><input value="${esc(o.name)}" style="flex:1" data-name>
+      <button class="zweit klein-btn" data-speichern>Umbenennen</button><button class="zweit klein-btn" data-loe>Löschen</button></div>`).join('') : '<p class="leer">Noch keine Orte.</p>'}`;
+  $('#fOrt').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!admin) return nurAnsicht();
+    try { await q(sb.from('orte').insert({ name: $('#ortName').value.trim() })); seiteOrte(); } catch (err) { fehler(err); }
+  };
+  $$('[data-id]').forEach((k) => {
+    const id = k.dataset.id;
+    $('[data-speichern]', k).onclick = async () => {
+      if (!admin) return nurAnsicht();
+      try { await q(sb.from('orte').update({ name: $('[data-name]', k).value.trim() }).eq('id', id)); toast('Gespeichert'); } catch (err) { fehler(err); }
+    };
+    $('[data-loe]', k).onclick = async () => {
+      if (!admin) return nurAnsicht();
+      if (!confirm('Ort löschen?')) return;
+      try { await q(sb.from('orte').delete().eq('id', id)); seiteOrte(); }
+      catch (err) { if (/foreign key/i.test(err.message || '')) toast('Dieser Ort wird noch von einem Training verwendet. Ändere oder lösche zuerst das Training.', 5000); else fehler(err); }
+    };
+  });
+}
+
+// ------------------------------------------------------------------ Trainerklassen & PRAE (Admin)
+async function seiteKlassen() {
+  const admin = istAdmin();
+  await ladeKlassen();
+  await ladeProfile();
+  const anzahl = (id) => S.profile.filter((p) => p.trainerklasse === id).length;
+  main().innerHTML = `<h1>Trainerklassen & PRAE</h1>
+    <p class="hinweis">Der Betrag ist die PRAE pro Training für alle Trainer:innen dieser Klasse.
+      Eine Änderung gilt für alle Trainings ab heute. Vergangene und archivierte Trainings behalten ihren Betrag.
+      Die Trainer:innen wählen ihre Klasse bei der Registrierung und können sie im Profil ändern.</p>
+    <table><thead><tr><th>Reihenfolge</th><th>Bezeichnung</th><th>PRAE pro Training (€)</th><th>Personen</th><th></th></tr></thead><tbody>
+    ${S.klassen.map((k) => `<tr data-id="${k.id}">
+      <td><input type="number" value="${k.sortierung}" data-sort style="width:5rem"></td>
+      <td style="width:55%"><input value="${esc(k.name)}" data-name></td>
+      <td><input type="number" min="0" step="0.01" value="${k.prae}" data-prae style="width:7rem"></td>
+      <td>${anzahl(k.id)}</td>
+      <td><button class="klein-btn" data-speichern>Speichern</button> <button class="zweit klein-btn" data-loe>Löschen</button></td></tr>`).join('')}
+    </tbody></table>
+    <h2>Neue Trainerklasse</h2>
+    <div class="karte"><form id="fKl"><div class="raster">
+      <div><label for="klName">Bezeichnung</label><input id="klName" required placeholder="z. B. Lehrwart:in und 3. Dan"></div>
+      <div><label for="klPrae">PRAE pro Training (€)</label><input id="klPrae" type="number" min="0" step="0.01" required value="17"></div>
+      <div><label for="klSort">Reihenfolge</label><input id="klSort" type="number" value="${S.klassen.length + 1}"></div>
+    </div><p><button type="submit">Anlegen</button></p></form></div>`;
+  $('#fKl').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!admin) return nurAnsicht();
+    try {
+      await q(sb.from('trainerklassen').insert({ name: $('#klName').value.trim(), prae: Number($('#klPrae').value), sortierung: Number($('#klSort').value) || 0 }));
+      toast('Trainerklasse angelegt'); seiteKlassen();
+    } catch (err) { fehler(err); }
+  };
+  $$('tr[data-id]').forEach((tr) => {
+    const id = Number(tr.dataset.id);
+    $('[data-speichern]', tr).onclick = async () => {
+      if (!admin) return nurAnsicht();
+      const d = { name: $('[data-name]', tr).value.trim(), prae: Number($('[data-prae]', tr).value), sortierung: Number($('[data-sort]', tr).value) || 0 };
+      if (!d.name) return toast('Bitte eine Bezeichnung eingeben.');
+      try { await q(sb.from('trainerklassen').update(d).eq('id', id)); toast('Gespeichert – gilt für alle Trainings ab heute'); seiteKlassen(); } catch (err) { fehler(err); }
+    };
+    $('[data-loe]', tr).onclick = async () => {
+      if (!admin) return nurAnsicht();
+      const n = anzahl(id);
+      if (!confirm(n ? `${n} Person(en) haben diese Klasse. Sie haben danach keine Trainerklasse mehr und müssen im Profil eine neue wählen. Trotzdem löschen?` : 'Trainerklasse löschen?')) return;
+      try { await q(sb.from('trainerklassen').delete().eq('id', id)); seiteKlassen(); } catch (err) { fehler(err); }
+    };
+  });
+}
+
+// ------------------------------------------------------------------ Start (Dashboard)
+async function seiteStart() {
+  main().innerHTML = '<h1>Start</h1><p class="laden">Lädt …</p>';
+  const jetzt = new Date(), h = heute(), bis14 = iso(plusTage(jetzt, 14));
+  const jahrVon = `${jetzt.getFullYear()}-01-01`, jahrBis = `${jetzt.getFullYear()}-12-31`;
+  const monat = h.slice(0, 7);
+  const ein = await q(sb.from('assignments').select('gruppe, sessions!inner(id, date, start_time, end_time, location, group_names, abgesagt, notiz)')
+    .eq('user_id', S.me.id).gte('sessions.date', jahrVon).lte('sessions.date', bis14 > jahrBis ? bis14 : jahrBis));
+  const liste = ein.map((a) => ({ ...a.sessions, gruppe: a.gruppe }));
+  const gueltig = liste.filter((s) => !s.abgesagt);
+  const zaehle = (von, bis) => ({
+    gehalten: gueltig.filter((s) => s.date >= von && s.date <= bis && s.date < h).length,
+    eingetragen: gueltig.filter((s) => s.date >= von && s.date <= bis && s.date >= h).length,
+  });
+  const mo = zaehle(monat + '-01', monat + '-31'), ja = zaehle(jahrVon, jahrBis);
+  const naechste = liste.filter((s) => s.date >= h && s.date <= bis14).sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
+  const monatsname = jetzt.toLocaleDateString('de-AT', { month: 'long' });
+  main().innerHTML = `<h1>Hallo ${esc(S.me.username)}!</h1>
+    <div class="kacheln">
+      <div class="kachel"><div class="zahl">${mo.gehalten}</div><div class="klein">Trainings gehalten im ${esc(monatsname)}</div></div>
+      <div class="kachel"><div class="zahl">${mo.eingetragen}</div><div class="klein">noch eingeteilt im ${esc(monatsname)}</div></div>
+      <div class="kachel"><div class="zahl">${ja.gehalten}</div><div class="klein">Trainings gehalten ${jetzt.getFullYear()}</div></div>
+      <div class="kachel"><div class="zahl">${ja.eingetragen}</div><div class="klein">noch eingeteilt ${jetzt.getFullYear()}</div></div>
+    </div>
+    <h2>Deine nächsten Trainings (14 Tage)</h2>
+    ${naechste.length ? naechste.map((s) => `<div class="karte ${s.abgesagt ? 'abgesagt' : ''}">
+      <div class="zeile"><div class="wachsen"><div class="datum">${esc(terminText(s))}${s.abgesagt ? ' <span class="chip nein">abgesagt</span>' : ''}</div>
+      <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}${s.gruppe ? ` · <b>du: ${esc(s.gruppe)}</b>` : ''}</div>
+      ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div></div></div>`).join('')
+      : '<p class="leer">In den nächsten 14 Tagen bist du nicht eingeteilt.</p>'}
+    <p><a href="#einteilung">Zur ganzen Einteilung →</a></p>`;
+}
+
+// ------------------------------------------------------------------ Benachrichtigungen nach der Anmeldung
+async function benachrichtigungen() {
+  const vorher = S.vorher;
+  try {
+    // 1) neu eingeteilt
+    if (istTrainer()) {
+      const neu = await q(sb.from('assignments').select('gruppe, created_at, sessions!inner(date, start_time, end_time, group_names, archived)')
+        .eq('user_id', S.me.id).gt('created_at', vorher).eq('sessions.archived', false).gte('sessions.date', heute()));
+      if (neu.length) {
+        neu.sort((a, b) => (a.sessions.date + a.sessions.start_time).localeCompare(b.sessions.date + b.sessions.start_time));
+        await zeigeModal('Neue Einteilungen', `<p><b>Du wurdest seit deiner letzten Anmeldung eingeteilt:</b></p>
+          <ul class="liste">${neu.map((a) => `<li>${esc(terminText(a.sessions))} – ${esc(a.sessions.group_names.join(', ') || 'Training')}${a.gruppe ? ` (du: ${esc(a.gruppe)})` : ''}</li>`).join('')}</ul>
+          <p><a href="#einteilung" data-weiter>Zur Einteilung →</a></p>`, (el, zu) => { $('[data-weiter]', el).onclick = () => zu(); });
+      }
+    }
+    // 2) neue Registrierungen (Admins)
+    if (istAdmin()) {
+      const neueUser = S.profile.filter((p) => p.created_at > vorher && p.id !== S.me.id);
+      if (neueUser.length) {
+        await zeigeModal('Neue Registrierungen', `<p>Seit deiner letzten Anmeldung haben sich registriert:</p>
+          <ul class="liste">${neueUser.map((p) => `<li>${esc(p.username)}</li>`).join('')}</ul>
+          <p><button data-rollen>Zu den Rollen</button></p>`, (el, zu) => { $('[data-rollen]', el).onclick = () => { location.hash = '#benutzer'; zu(); }; });
+      }
+    }
+    // 3) fixe Absagen bestätigen
+    if (istTrainer()) {
+      const fix = await ladeFix(true);
+      if (fix.some((f) => !fixGueltig(f))) {
+        await zeigeModal('Fixe Absagen bestätigen', `<p>Deine fixen Absagen sind älter als 6 Monate und gelten erst wieder, wenn du sie bestätigst.
+          Passe sie bei Bedarf an und tippe dann auf „Alle fixen Absagen bestätigen“.</p><div data-fixbox></div>`,
+        (el, zu) => fixEditor($('[data-fixbox]', el), true, (art) => { if (art === 'bestaetigt') setTimeout(zu, 400); }));
+      }
+    }
+    await q(sb.rpc('markiere_gesehen'));
+  } catch (e) { console.error(e); }
+}
+
 // ------------------------------------------------------------------ Start
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) { S.me = null; return seiteAnmeldung(); }
   S.me = { id: session.user.id, roles: [] };
-  try { await ladeProfile(); } catch (e) { fehler(e); }
+  try { await ladeProfile(); await ladeKlassen(); } catch (e) { fehler(e); }
   if (!S.me.username) { // Profil fehlt (z. B. Trigger nicht eingerichtet)
     main().innerHTML = '<p class="fehler">Dein Profil wurde nicht gefunden. Bitte wende dich an eine:n Admin.</p>';
     return;
   }
+  if (S.me.aktiv === false) { await sb.auth.signOut(); S.me = null; return seiteAnmeldung('login', INAKTIV_TEXT); }
+  S.vorher = S.me.zuletzt_gesehen || new Date().toISOString();
   $('#kopf').hidden = false; $('#nav').hidden = false;
   if (!hatRolle()) location.hash = '#profil';
-  route();
+  else if (!location.hash) location.hash = '#start';
+  await route();
+  benachrichtigungen();
 }
 
 $('#menuBtn').onclick = () => $('#nav').classList.toggle('offen');
 window.addEventListener('hashchange', route);
-sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.me = null; seiteAnmeldung(); } });
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && S.me) { S.me = null; seiteAnmeldung(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 start();

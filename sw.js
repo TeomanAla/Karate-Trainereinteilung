@@ -1,5 +1,5 @@
 // Service Worker: App-Dateien zwischenspeichern, Daten immer live von Supabase holen.
-const CACHE = 'karate-v1';
+const CACHE = 'karate-v2';
 const DATEIEN = ['./', 'index.html', 'styles.css', 'config.js', 'app.js', 'prae-pdf.js', 'prae-vorlage.pdf',
   'vendor/pdf-lib.min.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'anleitung.html'];
 
