@@ -113,3 +113,4 @@ tr.inaktiv td { opacity: .55; }
 .modal-kopf .icon-btn { color: var(--grau); }
 .modal-inhalt { padding: 0 1rem 1rem; }
 a.btn.klein-btn { padding: .3rem .65rem; font-size: .85rem; }
+.eingeklappt-namen { margin-top: .3rem; }

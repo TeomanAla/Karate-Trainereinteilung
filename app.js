@@ -12,6 +12,7 @@ const S = {
   profile: [],         // alle Profile
   zeitraum: { modus: 'woche', anker: new Date() },
   offen: new Set(),    // aufgeklappte Termine
+  zu: new Set(),       // eingeklappte Termine in „Einteilung planen“
   klassen: [],         // Trainerklassen
 };
 
@@ -383,15 +384,19 @@ async function seitePlanen() {
       <span><b>Überschreiben</b> – alle Trainer:innen in der Auswahl anzeigen (nicht nur Zusagen)</span></label>
     <p><button id="einzelNeu">+ Einzelnes Training anlegen</button></p><div id="einzelForm"></div>`;
   html += zeitraumHtml();
+  if (termine.length) html += `<div class="zeile" style="margin-bottom:.75rem">
+    <button class="zweit klein-btn" id="alleAuf">Alle Trainings ausklappen</button>
+    <button class="zweit klein-btn" id="alleZu">Alle Trainings einklappen</button></div>`;
   if (!termine.length) html += '<p class="leer">Keine Trainings in diesem Zeitraum.</p>';
   termine.forEach((s) => {
     const ein = s.assignments.map((a) => a.user_id);
-    const offen = S.offen.has(s.id);
+    const offen = !S.zu.has(s.id);   // Standard: ausgeklappt
     const zusagen = s.availability.filter((a) => a.status === 'ja' && !sperre(abw, fix, a.user_id, s)).length;
     html += `<div class="karte termin ${s.abgesagt ? 'abgesagt' : ''}" data-id="${s.id}">
       <div class="zeile"><div class="wachsen">
         <div class="datum">${esc(terminText(s))}${s.training_id ? '' : ' <span class="chip">einzeln</span>'}${s.abgesagt ? ' <span class="chip nein">abgesagt</span>' : ''}</div>
         <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div>
+        ${offen ? '' : `<div class="eingeklappt-namen">${trainerChips(s)}</div>`}
         ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div>
         <span class="chip ja">${zusagen} kann</span>
         <span class="chip ${ein.includes(S.me.id) ? 'ich' : ''}">${ein.length} eingeteilt</span>
@@ -422,6 +427,10 @@ async function seitePlanen() {
   });
   main().innerHTML = html;
   zeitraumBinden(seitePlanen);
+  if ($('#alleAuf')) {
+    $('#alleAuf').onclick = () => { termine.forEach((x) => S.zu.delete(x.id)); seitePlanen(); };
+    $('#alleZu').onclick = () => { termine.forEach((x) => S.zu.add(x.id)); seitePlanen(); };
+  }
 
   const ue = $('#ueber');
   ue.onchange = async () => {
@@ -450,7 +459,7 @@ async function seitePlanen() {
       try {
         const id = await q(sb.rpc('termin_anlegen', { p_date: datum, p_start: $('#ezVon').value, p_end: $('#ezBis').value,
           p_ort: $('#ezOrt').value, p_groups: $$('input[name=ezGr]:checked').map((x) => x.value) }));
-        toast('Training angelegt'); S.zeitraum.anker = vonIso(datum); S.offen.add(id); seitePlanen();
+        toast('Training angelegt'); S.zeitraum.anker = vonIso(datum); S.zu.delete(id); seitePlanen();
       } catch (err) { fehler(err); }
     };
   };
@@ -459,7 +468,7 @@ async function seitePlanen() {
     const s = termine.find((x) => x.id === id);
     k.addEventListener('click', (e) => {
       if (e.target.closest('.details') || e.target.closest('[data-meldungen]')) return;
-      S.offen.has(id) ? S.offen.delete(id) : S.offen.add(id);
+      S.zu.has(id) ? S.zu.delete(id) : S.zu.add(id);
       seitePlanen();
     });
     $('[data-meldungen]', k).onclick = () => zeigeMeldungen(s, abw, fix);
