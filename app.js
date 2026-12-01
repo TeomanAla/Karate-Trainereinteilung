@@ -1073,7 +1073,7 @@ async function seiteArchiv() {
       if (zeigeEdit) {
         html += `<label>Trainer:in hinzufügen</label><select data-evrein><option value="">– auswählen –</option>
           ${archivTrainer().filter((p) => !ang.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.username)}${p.aktiv === false ? ' (inaktiv)' : ''}</option>`).join('')}</select>
-          <p><button class="zweit klein-btn" data-evloeschen>Veranstaltung löschen</button></p>`;
+          <p><button class="zweit klein-btn" data-evbearb>Bearbeiten</button> <button class="zweit klein-btn" data-evloeschen>Veranstaltung löschen</button></p>`;
       }
       html += '</div>';
     }
@@ -1135,31 +1135,51 @@ async function seiteArchiv() {
 
   // --- Vergangene Veranstaltung
   const evNeu = $('#archEvNeu');
-  if (evNeu) evNeu.onclick = async () => {
+  const evFormular = async (ev = null) => {
     const orte = await q(sb.from('orte').select('name').order('name'));
-    $('#archForm').innerHTML = `<div class="karte"><form id="fArchEv"><h2 style="margin-top:0">Vergangene Veranstaltung erfassen</h2>
-      <label for="aeName">Name der Veranstaltung *</label><input id="aeName" required>
+    const dabei = ev ? ev.event_registrations.map((x) => x.user_id) : [];
+    $('#archForm').innerHTML = `<div class="karte"><form id="fArchEv"><h2 style="margin-top:0">${ev ? 'Vergangene Veranstaltung bearbeiten' : 'Vergangene Veranstaltung erfassen'}</h2>
+      <label for="aeName">Name der Veranstaltung *</label><input id="aeName" required value="${esc(ev?.name || '')}">
       <div class="raster">
-        <div><label for="aePrae">PRAE in Euro *</label><input id="aePrae" type="number" min="0" step="0.01" required></div>
-        <div><label for="aeDatum">Datum *</label><input id="aeDatum" type="date" required max="${heute()}" value="${gestern}"></div>
-        <div><label for="aeVon">Uhrzeit von</label><input id="aeVon" type="time"></div>
-        <div><label for="aeBis">Uhrzeit bis</label><input id="aeBis" type="time"></div>
+        <div><label for="aePrae">PRAE in Euro *</label><input id="aePrae" type="number" min="0" step="0.01" required value="${ev ? ev.prae : ''}"></div>
+        <div><label for="aeDatum">Datum *</label><input id="aeDatum" type="date" required max="${heute()}" value="${ev?.date || gestern}"></div>
+        <div><label for="aeVon">Uhrzeit von</label><input id="aeVon" type="time" value="${zeit(ev?.start_time)}"></div>
+        <div><label for="aeBis">Uhrzeit bis</label><input id="aeBis" type="time" value="${zeit(ev?.end_time)}"></div>
       </div>
-      <label for="aeOrt">Ort</label><input id="aeOrt" list="aeOrte"><datalist id="aeOrte">${orte.map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
-      <label for="aeInfo">Infos</label><textarea id="aeInfo" rows="2"></textarea>
+      <label for="aeOrt">Ort</label><input id="aeOrt" list="aeOrte" value="${esc(ev?.location || '')}"><datalist id="aeOrte">${orte.map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
+      <label for="aeInfo">Infos</label><textarea id="aeInfo" rows="2">${esc(ev?.info || '')}</textarea>
       <label>Welche Trainer:innen waren dabei?</label>
       ${trainerHaken('aeTr')}
       <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="aeAbbr">Abbrechen</button></p></form></div>`;
     $('#aeAbbr').onclick = () => { $('#archForm').innerHTML = ''; };
+    $$('input[name=aeTr]').forEach((cb) => { cb.checked = dabei.includes(cb.value); });
     $('#fArchEv').onsubmit = async (e) => {
       e.preventDefault();
       if (!ueber) return nurAnsicht();
       const datum = $('#aeDatum').value;
+      if (datum > heute()) return toast('Das Datum muss heute oder in der Vergangenheit liegen.');
+      const gewaehlt = $$('input[name=aeTr]:checked').map((x) => x.value);
+      if (ev) {
+        try {
+          await q(sb.from('events').update({
+            name: $('#aeName').value.trim(), prae: Number($('#aePrae').value), date: datum,
+            start_time: $('#aeVon').value || null, end_time: $('#aeBis').value || null,
+            location: $('#aeOrt').value.trim() || null, info: $('#aeInfo').value.trim() || null,
+          }).eq('id', ev.id));
+          const neu = gewaehlt.filter((u) => !dabei.includes(u)), weg = dabei.filter((u) => !gewaehlt.includes(u));
+          if (neu.length) await q(sb.from('event_registrations').insert(neu.map((u) => ({ event_id: ev.id, user_id: u }))));
+          if (weg.length) await q(sb.from('event_registrations').delete().eq('event_id', ev.id).in('user_id', weg));
+          toast('Veranstaltung gespeichert');
+          S.zeitraum.anker = vonIso(datum); S.offen.add('e' + ev.id);
+          seiteArchiv();
+        } catch (err) { fehler(err); }
+        return;
+      }
       try {
         const id = await q(sb.rpc('archiv_veranstaltung_anlegen', {
           p_name: $('#aeName').value, p_prae: Number($('#aePrae').value), p_date: datum,
           p_start: $('#aeVon').value || null, p_end: $('#aeBis').value || null, p_location: $('#aeOrt').value, p_info: $('#aeInfo').value,
-          p_trainer: $$('input[name=aeTr]:checked').map((x) => x.value),
+          p_trainer: gewaehlt,
         }));
         toast('Veranstaltung im Archiv erfasst');
         S.zeitraum.anker = vonIso(datum); S.offen.add('e' + id);
@@ -1168,6 +1188,7 @@ async function seiteArchiv() {
     };
     $('#archForm').scrollIntoView({ behavior: 'smooth' });
   };
+  if (evNeu) evNeu.onclick = () => evFormular();
 
   // --- Export / Import
   if ($('#exLos')) {
@@ -1241,6 +1262,8 @@ async function seiteArchiv() {
       if (!ueber) return nurAnsicht();
       try { await q(sb.from('event_registrations').delete().eq('event_id', id).eq('user_id', b.dataset.evraus)); seiteArchiv(); } catch (e) { fehler(e); }
     });
+    const bearb = $('[data-evbearb]', k);
+    if (bearb) bearb.onclick = () => { if (!ueber) return nurAnsicht(); evFormular(evs.find((x) => x.id === id)); };
     const del = $('[data-evloeschen]', k);
     if (del) del.onclick = async () => {
       if (!ueber) return nurAnsicht();
