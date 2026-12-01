@@ -20,8 +20,14 @@ nav.offen { transform: none; }
 nav a, nav button { display: block; width: 100%; text-align: left; padding: .65rem 1.25rem; color: var(--text);
   text-decoration: none; background: none; border: 0; font: inherit; cursor: pointer; }
 nav a.aktiv { background: var(--rot-hell); color: var(--rot); font-weight: 600; }
-nav .gruppe { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--grau);
-  padding: .9rem 1.25rem .3rem; }
+nav button.gruppe { display: flex; align-items: center; justify-content: space-between;
+  font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  background: var(--rot); color: #fff; padding: .5rem 1.25rem; margin-top: .5rem; }
+nav button.gruppe:first-child { margin-top: 0; }
+nav button.gruppe:hover { filter: brightness(1.08); }
+nav button.gruppe .pfeil { transition: transform .15s; font-size: .8rem; }
+nav button.gruppe[aria-expanded="false"] .pfeil { transform: rotate(-90deg); }
+nav .gruppe-inhalt[hidden] { display: none; }
 @media (min-width: 900px) {
   nav { transform: none; top: 52px; }
   #menuBtn { display: none; }

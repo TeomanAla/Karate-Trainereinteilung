@@ -263,15 +263,35 @@ const SEITEN = [
 
 function zeichneNav(aktiv) {
   const nav = $('#nav');
+  let zu = [];
+  try { zu = JSON.parse(localStorage.getItem('navZu') || '[]'); } catch (e) { zu = []; }
   let html = '', gruppe = '';
   SEITEN.filter((s) => s.sicht()).forEach((s) => {
-    if (s.gruppe !== gruppe) { gruppe = s.gruppe; html += `<div class="gruppe">${esc(gruppe)}</div>`; }
+    if (s.gruppe !== gruppe) {
+      if (gruppe) html += '</div>';
+      gruppe = s.gruppe;
+      const offen = !zu.includes(gruppe);
+      html += `<button type="button" class="gruppe" data-gruppe="${esc(gruppe)}" aria-expanded="${offen}">
+        <span>${esc(gruppe)}</span><span class="pfeil" aria-hidden="true">▾</span></button>
+        <div class="gruppe-inhalt" ${offen ? '' : 'hidden'}>`;
+    }
     html += `<a href="#${s.id}" class="${s.id === aktiv ? 'aktiv' : ''}">${esc(s.titel)}</a>`;
   });
+  if (gruppe) html += '</div>';
   html += `<a href="anleitung.html" target="_blank" rel="noopener">Anleitung</a>`;
   html += `<button id="abmelden">Abmelden</button>`;
   nav.innerHTML = html;
   $('#abmelden').onclick = async () => { await sb.auth.signOut(); location.hash = ''; start(); };
+  $$('button.gruppe', nav).forEach((b) => b.onclick = () => {
+    const offen = b.getAttribute('aria-expanded') !== 'true';
+    b.setAttribute('aria-expanded', String(offen));
+    b.nextElementSibling.hidden = !offen;
+    const g = b.dataset.gruppe;
+    let liste = [];
+    try { liste = JSON.parse(localStorage.getItem('navZu') || '[]'); } catch (e) { liste = []; }
+    liste = liste.filter((x) => x !== g); if (!offen) liste.push(g);
+    try { localStorage.setItem('navZu', JSON.stringify(liste)); } catch (e) { /* egal */ }
+  });
   $$('a', nav).forEach((a) => a.addEventListener('click', () => nav.classList.remove('offen')));
 }
 
