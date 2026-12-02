@@ -2,7 +2,7 @@
 'use strict';
 
 // Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 
 const CFG = window.KARATE_CONFIG;
 const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, {
@@ -1811,6 +1811,9 @@ async function seiteStart() {
   const ein = await q(sb.from('assignments').select('gruppe, sessions!inner(id, date, start_time, end_time, location, group_names, abgesagt, notiz)')
     .eq('user_id', S.me.id).gte('sessions.date', jahrVon).lte('sessions.date', bis14 > jahrBis ? bis14 : jahrBis));
   const liste = ein.map((a) => ({ ...a.sessions, gruppe: a.gruppe }));
+  // Veranstaltungen der nächsten 14 Tage (alle, eigene Anmeldung markiert)
+  const evs = await q(sb.from('events').select('id, name, date, start_time, end_time, location, prae, event_registrations(user_id)')
+    .eq('archived', false).gte('date', h).lte('date', bis14).order('date').order('start_time', { nullsFirst: true }));
   const gueltig = liste.filter((s) => !s.abgesagt);
   const zaehle = (von, bis) => ({
     gehalten: gueltig.filter((s) => s.date >= von && s.date <= bis && s.date < h).length,
@@ -1832,7 +1835,18 @@ async function seiteStart() {
       <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}${s.gruppe ? ` · <b>du: ${esc(s.gruppe)}</b>` : ''}</div>
       ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div></div></div>`).join('')
       : '<p class="leer">In den nächsten 14 Tagen bist du nicht eingeteilt.</p>'}
-    <p><a href="#einteilung">Zur ganzen Einteilung →</a></p>`;
+    <p><a href="#einteilung">Zur ganzen Einteilung →</a></p>
+    <h2>Nächste Veranstaltungen (14 Tage)</h2>
+    ${evs.length ? evs.map((ev) => {
+      const ich = (ev.event_registrations || []).some((x) => x.user_id === S.me.id);
+      const n = (ev.event_registrations || []).length;
+      return `<div class="karte"><div class="zeile"><div class="wachsen">
+        <div class="datum">${esc(ev.name)}${ich ? ' <span class="chip ja">angemeldet</span>' : ''}</div>
+        <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + esc(zeit(ev.start_time)) + (ev.end_time ? '–' + esc(zeit(ev.end_time)) : '') : ''}${ev.location ? ' · ' + esc(ev.location) : ''}
+          · ${n} ${n === 1 ? 'Person' : 'Personen'} angemeldet</div></div>
+        <a class="btn zweit klein-btn" href="#veranstaltungen">Details</a></div></div>`;
+    }).join('') : '<p class="leer">In den nächsten 14 Tagen gibt es keine Veranstaltungen.</p>'}
+    <p><a href="#veranstaltungen">Alle Veranstaltungen →</a></p>`;
 }
 
 // ------------------------------------------------------------------ Benachrichtigungen nach der Anmeldung
