@@ -1,6 +1,9 @@
 /* Karate Einteilung – PWA (Supabase + GitHub Pages) */
 'use strict';
 
+// Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
+const VERSION = '0.1.0';
+
 const CFG = window.KARATE_CONFIG;
 const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true },
@@ -284,6 +287,7 @@ function zeichneNav(aktiv) {
   if (gruppe) html += '</div>';
   html += `<a href="anleitung.html" target="_blank" rel="noopener" class="nav-hell">Anleitung</a>`;
   html += `<button id="abmelden" class="nav-hell">Abmelden</button>`;
+  html += `<div class="version">Version ${VERSION} · <a href="changelog.html" target="_blank" rel="noopener">Änderungen</a></div>`;
   nav.innerHTML = html;
   $('#abmelden').onclick = async () => { await sb.auth.signOut(); location.hash = ''; start(); };
   $$('button.gruppe', nav).forEach((b) => b.onclick = () => {
@@ -526,7 +530,11 @@ async function seitePlanen() {
     });
     $$('[data-raus]', k).forEach((b) => b.onclick = async () => {
       if (!edit) return nurAnsicht();
-      try { await q(sb.from('assignments').delete().eq('session_id', id).eq('user_id', b.dataset.raus)); seitePlanen(); } catch (e) { fehler(e); }
+      try {
+        const weg = await q(sb.from('assignments').delete().eq('session_id', id).eq('user_id', b.dataset.raus).select('user_id'));
+        if (!weg.length) toast('Austragen hat nicht geklappt: keine Berechtigung für dieses Training.', 5000);
+        seitePlanen();
+      } catch (e) { fehler(e); }
     });
     const nok = $('[data-notizok]', k);
     if (nok) nok.onclick = async () => {

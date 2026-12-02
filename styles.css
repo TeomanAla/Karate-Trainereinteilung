@@ -134,3 +134,5 @@ details.karte summary { cursor: pointer; }
 .mail-option .klein-btn { flex: none; }
 #fMail .check input { margin-top: .25rem; }
 .bis17 { margin: .5rem 0 0; font-size: .9rem; color: var(--grau); }
+nav .version { padding: .9rem 1.25rem 1.2rem; font-size: .75rem; color: var(--grau); text-align: center; }
+nav .version a { display: inline; padding: 0; color: var(--rot); text-decoration: underline; }
