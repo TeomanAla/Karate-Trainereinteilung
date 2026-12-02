@@ -126,3 +126,11 @@ a.btn.klein-btn { padding: .3rem .65rem; font-size: .85rem; }
 .eingeklappt-namen { margin-top: .3rem; }
 .trainer-haken { max-height: 14rem; overflow-y: auto; border: 1px solid var(--linie); border-radius: 8px; padding: .4rem .6rem; }
 details.karte summary { cursor: pointer; }
+.check[hidden] { display: none; }
+.check input { flex: none; }
+#fMail .check { align-items: flex-start; display: flex; margin: 0; flex: 1; }
+.mail-option { display: flex; gap: .75rem; align-items: flex-start; padding: .6rem 0; border-bottom: 1px solid #eee; }
+.mail-option:last-of-type { border-bottom: 0; }
+.mail-option .klein-btn { flex: none; }
+#fMail .check input { margin-top: .25rem; }
+.bis17 { margin: .5rem 0 0; font-size: .9rem; color: var(--grau); }

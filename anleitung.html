@@ -117,6 +117,8 @@
 <ul>
   <li>Bei jedem Training tippst du auf <b>Kann</b>, <b>Vielleicht</b> oder <b>Kann nicht</b>. Gespeichert wird sofort.</li>
   <li>Nochmals auf die markierte Auswahl tippen löscht die Angabe wieder.</li>
+  <li><b>„kann bis 17:00 kommen“:</b> Nach „Kann“ oder „Vielleicht“ erscheint dieses Häkchen. Die Planer:innen sehen es dann als „(bis 17:00)“ hinter deinem Namen, in der Auswahlliste und in der Einteilung.
+    Ändern geht, solange du auch deine Verfügbarkeit ändern kannst.</li>
   <li><b>Ändern ist bis 3 Tage vor dem Training möglich.</b> Danach wird nur noch deine Auswahl mit 🔒 angezeigt. Tippst du darauf, erscheint der Hinweis:
     „Du kannst deine Verfügbarkeit nicht innerhalb von 3 Tagen ändern. Schreib eine Nachricht in die WA Gruppe oder melde dich persönlich!“
     Hast du noch gar nichts angegeben, kannst du dich auch kurzfristig noch melden.</li>
@@ -152,9 +154,14 @@
 <ul>
   <li><b>Trainerklasse:</b> Sie bestimmt, wie viel PRAE du pro Training bekommst. Wenn sich deine Ausbildung oder dein Dan-Grad ändert, stellst du hier die neue Klasse ein.
     Die Änderung gilt für alle Trainings ab heute. Vergangene Trainings behalten den bisherigen Betrag.</li>
-  <li><b>Wöchentliche E-Mail:</b> E-Mail-Adresse eintragen und „Ja, schick mir jede Woche meine Trainings“ anhaken. Dann kommt einmal pro Woche (wann, legt der Admin fest) eine E-Mail mit deinen Trainings der nächsten Tage:
-    Datum, Uhrzeit, Ort, Gruppen, mit wem du eingeteilt bist, und die Notizen. Bist du in der Woche nicht eingeteilt, kommt keine Mail.
-    Mit „Test-E-Mail an mich senden“ probierst du es sofort aus. Häkchen entfernen und speichern bestellt die Mail ab.</li>
+  <li><b>E-Mails:</b> E-Mail-Adresse eintragen, die gewünschten E-Mails anhaken und speichern. Mit <b>„Testen“</b> neben jeder Option bekommst du sofort ein Beispiel.
+    <ul>
+      <li><b>Wöchentliche Übersicht</b>: einmal pro Woche (wann, legt der Admin fest) deine Trainings der nächsten Tage mit Ort, Gruppen, Mit-Trainer:innen und Notizen. Bist du nicht eingeteilt, kommt keine E-Mail.</li>
+      <li><b>Kurzfristige Absage</b> (voreingestellt an): ein Training, für das du eingeteilt bist, wird heute bis übermorgen abgesagt.</li>
+      <li><b>Kurzfristige Änderung der Einteilung</b> (voreingestellt an): du wirst heute bis übermorgen eingetragen oder ausgetragen, oder du wirst ohne deine Zusage eingeteilt (egal wann das Training ist).</li>
+    </ul>
+    Absagen und Änderungen kommen 5 Minuten nach der letzten Änderung, mehrere gesammelt in einer E-Mail. Wird eine Änderung in diesen 5 Minuten rückgängig gemacht, kommt keine E-Mail.
+    Was du selbst änderst (z. B. dich selbst austragen), löst keine E-Mail aus.</li>
   <li><b>PIN ändern:</b> neue PIN zweimal eingeben.</li>
   <li><b>Angaben für das PRAE-Formular:</b> Name, Sozialversicherungsnummer, Geburtsdatum, Adresse, Tätigkeiten, Nebenberuf, Einfachbezug und Zahlungsart.
     Alles ist freiwillig. Diese Daten siehst nur du und die Abrechnung (nicht deine E-Mail-Adresse). Die Bankverbindung trägst du direkt im PDF ein.</li>
@@ -186,7 +193,8 @@
   <li><b>Mehrere Gruppen:</b> Trainieren in einem Training zwei oder mehr Gruppen, wählst du neben jedem Namen aus, ob die Person für <b>alle Gruppen</b> oder nur für eine bestimmte Gruppe eingeteilt ist.</li>
   <li><b>„Meldungen“</b>: zeigt in einem Fenster, wer für dieses Training <b>kann</b>, <b>vielleicht kann</b>, <b>nicht kann</b> (auch wegen Abwesenheit oder fixer Absage) oder sich <b>noch nicht gemeldet</b> hat.</li>
   <li><b>Notiz:</b> Unter „Notiz zum Training“ etwas eintragen und „Notiz speichern“ tippen. Die Notiz sehen alle in der Einteilung und die eingeteilten Trainer:innen auf ihrer Startseite.</li>
-  <li><b>Absagen:</b> „Training abgesagt“ anhaken. Das Training bleibt sichtbar, ist aber durchgestrichen und zählt nicht für die PRAE. Alle Eingeteilten werden <b>ausgetragen</b> und bekommen beim nächsten Öffnen der App eine Nachricht. In ein abgesagtes Training kann niemand eingeteilt werden. Häkchen entfernen nimmt die Absage zurück; die Einteilung muss dann neu gemacht werden.</li>
+  <li><b>Absagen:</b> „Training abgesagt“ anhaken. Das Training bleibt sichtbar, ist aber durchgestrichen und zählt nicht für die PRAE. Alle Eingeteilten werden <b>ausgetragen</b> und bekommen beim nächsten Öffnen der App eine Nachricht, bei kurzfristigen Trainings (bis übermorgen) nach 5 Minuten auch eine E-Mail.
+    Nimmst du die Absage innerhalb dieser 5 Minuten zurück, wird die Einteilung wiederhergestellt und es geht keine E-Mail raus. In ein abgesagtes Training kann niemand eingeteilt werden. Häkchen entfernen nimmt die Absage zurück; die Einteilung muss dann neu gemacht werden.</li>
   <li><b>Löschen:</b> „Training löschen“ entfernt das Training samt Einteilungen und Meldungen ganz.</li>
   <li><b>„+ Einzelnes Training anlegen“</b>: für ein zusätzliches Training, das nicht jede Woche stattfindet. Du gibst Datum, Uhrzeit, Ort und Gruppen an.</li>
   <li>Trainings, die schon stattgefunden haben, kannst du bearbeiten, solange sie noch in der Einteilung stehen, also bis Sonntag 00:00 Uhr.</li>
@@ -196,7 +204,7 @@
   Tippe auf ein Training, um die Namen zu sehen.</p>
 <h3>Veranstaltungen verwalten</h3>
 <ul>
-  <li><b>„+ Neue Veranstaltung“</b>: Pflicht sind der Name und die PRAE in Euro. Datum, Uhrzeit, Ort (freie Eingabe, Trainingsorte werden vorgeschlagen), <b>„Für Verwendungszweck“</b> und Infos sind optional.
+  <li><b>„+ Neue Veranstaltung“</b>: Pflicht ist nur der Name. Die PRAE in Euro ist optional: <b>leer oder 0 €</b> heißt, die Veranstaltung erscheint weder in der PRAE noch bei den Verwendungszwecken. Datum, Uhrzeit, Ort (freie Eingabe, Trainingsorte werden vorgeschlagen), <b>„Für Verwendungszweck“</b> und Infos sind optional.
     Der Text bei „Für Verwendungszweck“ landet im Formular „Darstellung der Verwendungszwecke“ (z. B. „Landesmeisterschaft – Betreuung“).</li>
   <li>In der geöffneten Veranstaltung: <b>Bearbeiten</b>, <b>Löschen</b>, Trainer:innen nachträglich anmelden oder mit ✕ abmelden.</li>
   <li>Veranstaltungen ohne Datum erscheinen in keiner PRAE.</li>
@@ -240,7 +248,7 @@
 <ul>
   <li><b>„+ Vergangenes Training hinzufügen“</b>: trägt nachträglich ein Training ein, das nicht im Plan war. Datum, Uhrzeit, Ort und Gruppen kannst du aus einem bestehenden Training übernehmen.
     Die Trainer:innen hakst du gleich im selben Formular an. Auch inaktive Personen stehen zur Auswahl.</li>
-  <li><b>„+ Vergangene Veranstaltung erfassen“</b>: Name, PRAE, Datum (Pflicht), Uhrzeit, Ort und Infos (optional) sowie die Trainer:innen, die dabei waren.
+  <li><b>„+ Vergangene Veranstaltung erfassen“</b>: Name, Datum (Pflicht), PRAE (optional), Uhrzeit, Ort und Infos (optional) sowie die Trainer:innen, die dabei waren.
     Vergangene Veranstaltungen erscheinen im Archiv unter den Trainings. Mit <b>„Bearbeiten“</b> änderst du Name, PRAE-Kennzeichen, Datum, Uhrzeit, Ort, Info und die teilnehmenden Trainer:innen.</li>
 </ul>
 <h3>Archiv exportieren und importieren (CSV)</h3>
