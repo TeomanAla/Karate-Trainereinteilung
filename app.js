@@ -2,7 +2,7 @@
 'use strict';
 
 // Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 
 const CFG = window.KARATE_CONFIG;
 const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, {
@@ -75,12 +75,6 @@ const hatPrae = (v) => v !== null && v !== undefined && v !== '' && Number(v) > 
 const praeText = (v) => (hatPrae(v) ? euro(v) : 'ohne PRAE');
 const praeWert = (feld) => (feld.value.trim() === '' ? null : Number(feld.value));
 function terminText(s) { return `${datumText(s.date)} · ${zeit(s.start_time)}–${zeit(s.end_time)}`; }
-
-// Benutzername -> interne E-Mail (Hex-codiert, damit Umlaute und Leerzeichen gehen)
-function emailVon(name) {
-  const bytes = new TextEncoder().encode(name.trim().toLowerCase());
-  return 'u' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') + '@' + CFG.EMAIL_DOMAIN;
-}
 
 const hat = (r) => !!S.me && S.me.roles.includes(r);
 const hatRolle = () => !!S.me && S.me.roles.length > 0;
@@ -265,6 +259,7 @@ const SEITEN = [
   { id: 'orte', titel: 'Trainingsorte', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteOrte },
   { id: 'trainerklassen', titel: 'Trainerklassen & PRAE', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteKlassen },
   { id: 'wochenmail', titel: 'Wochen-Mail', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteWochenmail },
+  { id: 'konto', titel: 'TeoNet-Konto', gruppe: 'Konto', sicht: () => true, render: () => TeoNet.kontoSeite() },
   { id: 'profil', titel: 'Profil', gruppe: 'Konto', sicht: () => true, render: seiteProfil },
 ];
 
@@ -313,60 +308,28 @@ async function route() {
   try { await seite.render(); } catch (e) { main().innerHTML = `<p class="fehler">${esc(e.message || e)}</p>`; console.error(e); }
 }
 
-// ------------------------------------------------------------------ Anmeldung / Registrierung
-const INAKTIV_TEXT = 'Dein Konto ist inaktiv. Bitte wende dich an eine:n Admin.';
-async function seiteAnmeldung(modus = 'login', meldung = '') {
-  if (modus === 'reg') { try { await ladeKlassen(); } catch (e) { fehler(e); } }
-  $('#kopf').hidden = true; $('#nav').hidden = true;
-  main().innerHTML = `<div class="anmelde karte">
-    <h1>🥋 ${esc(CFG.APP_NAME)}</h1>
-    <div class="tabs">
-      <button id="tLogin" class="${modus === 'login' ? 'an' : ''}">Anmelden</button>
-      <button id="tReg" class="${modus === 'reg' ? 'an' : ''}">Neu registrieren</button>
-    </div>
-    <form id="fAuth" autocomplete="on">
-      <label for="aName">Benutzername</label>
-      <input id="aName" autocomplete="username" required maxlength="30">
-      <label for="aPin">PIN (6 Ziffern)</label>
-      <input id="aPin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required
-        autocomplete="${modus === 'login' ? 'current-password' : 'new-password'}">
-      ${modus === 'reg' ? `<label for="aPin2">PIN wiederholen</label>
-      <input id="aPin2" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password">
-      <label for="aKlasse">Trainerklasse</label>
-      <select id="aKlasse" required><option value="">– bitte auswählen –</option>${klasseOptionen()}</select>
-      ${S.klassen.length ? '' : '<p class="fehler klein">Es sind noch keine Trainerklassen angelegt.</p>'}
-      <p class="klein">Der Benutzername ist dein Anzeigename in der Einteilung.</p>` : ''}
-      <p style="margin-top:1rem"><button type="submit">${modus === 'login' ? 'Anmelden' : 'Registrieren'}</button></p>
-      <p id="aFehler" class="fehler">${esc(meldung)}</p>
-    </form></div>`;
-  $('#tLogin').onclick = () => seiteAnmeldung('login');
-  $('#tReg').onclick = () => seiteAnmeldung('reg');
-  $('#fAuth').onsubmit = async (e) => {
-    e.preventDefault();
-    const n = $('#aName').value.trim(), pin = $('#aPin').value;
-    const f = $('#aFehler'); f.textContent = '';
-    if (!/^\d{6}$/.test(pin)) { f.textContent = 'Die PIN muss aus genau 6 Ziffern bestehen.'; return; }
-    if (n.length < 2 || new TextEncoder().encode(n).length > 30) { f.textContent = 'Der Benutzername muss 2 bis 30 Zeichen lang sein.'; return; }
-    try {
-      if (modus === 'reg') {
-        if (pin !== $('#aPin2').value) { f.textContent = 'Die PINs stimmen nicht überein.'; return; }
-        const klasse = $('#aKlasse').value;
-        if (!klasse) { f.textContent = 'Bitte deine Trainerklasse auswählen.'; return; }
-        const { data, error } = await sb.auth.signUp({ email: emailVon(n), password: pin, options: { data: { username: n, trainerklasse: klasse } } });
-        if (error) {
-          if (/registered|exists/i.test(error.message)) throw new Error('Dieser Benutzername ist schon vergeben.');
-          throw error;
-        }
-        if (!data.session) throw new Error('Registrierung angelegt, aber keine Anmeldung möglich. In Supabase muss „Confirm email“ ausgeschaltet sein.');
-      } else {
-        const { error } = await sb.auth.signInWithPassword({ email: emailVon(n), password: pin });
-        if (error && (error.code === 'user_banned' || /banned/i.test(error.message))) throw new Error(INAKTIV_TEXT);
-        if (error) throw new Error('Benutzername oder PIN ist falsch.');
-      }
-      await start();
-    } catch (err) { f.textContent = err.message || String(err); }
-  };
-}
+// ------------------------------------------------------------------ Anmeldung / Registrierung (TeoNet)
+const INAKTIV_TEXT = 'Du bist in der Karate-App inaktiv geschaltet. Bitte wende dich an eine:n Admin.';
+TeoNet.init({
+  sb, gruppe: 'karate', appName: CFG.APP_NAME, logo: '🥋', main,
+  // Pflichtdaten der Karate-App
+  pflichtHtml: async (vorschlag) => {
+    try { await ladeKlassen(); } catch (e) { fehler(e); }
+    return `<label for="pfName">Name in der Einteilung</label>
+      <input id="pfName" maxlength="30" value="${esc(vorschlag || '')}" required placeholder="so sehen dich die anderen">
+      <label for="pfKlasse">Trainerklasse</label>
+      <select id="pfKlasse" required><option value="">– bitte auswählen –</option>${klasseOptionen()}</select>
+      ${S.klassen.length ? '' : '<p class="fehler klein">Es sind noch keine Trainerklassen angelegt.</p>'}`;
+  },
+  pflichtLesen: () => {
+    const anzeigename = $('#pfName').value.trim(), trainerklasse = $('#pfKlasse').value;
+    if (anzeigename.length < 2) throw new Error('Bitte einen Namen für die Einteilung angeben (mindestens 2 Zeichen).');
+    if (!trainerklasse) throw new Error('Bitte deine Trainerklasse auswählen.');
+    return { anzeigename, trainerklasse };
+  },
+  nachAnmeldung: () => start(),
+});
+const seiteAnmeldung = (modus, meldung) => TeoNet.anmeldeSeite(modus, meldung);
 
 // ------------------------------------------------------------------ Einteilung (Übersicht für alle)
 // „kann bis 17:00 kommen“ als Zusatz in Klammern
@@ -1038,7 +1001,11 @@ async function seiteProfil() {
   const radio = (feld, optionen) => optionen.map(([w, l]) => `<label class="check"><input type="radio" name="${feld}" value="${w}" ${(p[feld] || '') === w ? 'checked' : ''}>${l}</label>`).join('');
   const txt = (id, label, ph = '') => `<div><label for="p_${id}">${label}</label><input id="p_${id}" value="${esc(p[id] || '')}" placeholder="${ph}"></div>`;
   main().innerHTML = `<h1>Profil</h1>
-    <div class="karte"><b>${esc(S.me.username)}</b><div class="klein">Rollen: ${S.me.roles.length ? S.me.roles.map((r) => ROLLENNAME[r]).join(', ') : 'noch keine – ein:e Admin muss dich freischalten.'}</div></div>
+    <div class="karte"><form id="fAnzeige">
+      <label for="pAnzeige" style="margin-top:0">Name in der Einteilung</label>
+      <div class="zeile"><input id="pAnzeige" maxlength="30" value="${esc(S.me.username)}" style="flex:1"><button type="submit">Speichern</button></div>
+      <p class="klein">So erscheinst du in der Einteilung, bei Veranstaltungen und in den Listen. Anmeldename, E-Mail und Passwort änderst du unter <a href="#konto">TeoNet-Konto</a>.</p>
+      <div class="klein">Rollen: ${S.me.roles.length ? S.me.roles.map((r) => ROLLENNAME[r]).join(', ') : 'noch keine – ein:e Admin muss dich freischalten.'}</div></form></div>
     <h2>Trainerklasse</h2>
     <div class="karte"><form id="fKlasse">
       <label for="pKlasse" style="margin-top:0">Deine Trainerklasse bestimmt den PRAE-Satz pro Training${klasse(S.me.trainerklasse) ? ` (derzeit ${euro(klasse(S.me.trainerklasse).prae)})` : ''}</label>
@@ -1059,11 +1026,6 @@ async function seiteProfil() {
       <p class="klein">Absagen und Änderungen kommen 5 Minuten nach der letzten Änderung, mehrere gesammelt in einer E-Mail. Wird eine Änderung in diesen 5 Minuten rückgängig gemacht, kommt keine E-Mail.
         Der Test schickt dir sofort eine Beispiel-E-Mail.</p>
       <div class="zeile" style="margin-top:.5rem"><button type="submit">Speichern</button></div></form></div>
-    <h2>PIN ändern</h2>
-    <div class="karte"><form id="fPin" class="raster">
-      <div><label for="pin1">Neue PIN (6 Ziffern)</label><input id="pin1" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password"></div>
-      <div><label for="pin2">Neue PIN wiederholen</label><input id="pin2" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password"></div>
-      <div style="align-self:end"><button type="submit">PIN speichern</button></div></form></div>
     <h2>Angaben für das PRAE-Formular</h2>
     <p class="hinweis">Alles ist freiwillig. Was du hier leer lässt, bleibt im PDF leer und kann dort ausgefüllt werden. Diese Angaben sehen nur du und die Abrechnung (für deine PRAE und die Verwendungszwecke).</p>
     <div class="karte"><form id="fPrae">
@@ -1116,12 +1078,13 @@ async function seiteProfil() {
       toast(data?.gesendet ? `Test-E-Mail an ${email} verschickt` : (data?.hinweis || 'Keine E-Mail verschickt'), 5000);
     } catch (err) { fehler(err); } finally { b.disabled = false; }
   });
-  $('#fPin').onsubmit = async (e) => {
+  $('#fAnzeige').onsubmit = async (e) => {
     e.preventDefault();
-    const a = $('#pin1').value, b = $('#pin2').value;
-    if (!/^\d{6}$/.test(a)) return toast('Die PIN muss aus genau 6 Ziffern bestehen.');
-    if (a !== b) return toast('Die PINs stimmen nicht überein.');
-    try { const { error } = await sb.auth.updateUser({ password: a }); if (error) throw error; toast('PIN geändert'); e.target.reset(); } catch (err) { fehler(err); }
+    try {
+      await q(sb.rpc('setze_anzeigename', { p_name: $('#pAnzeige').value }));
+      await ladeProfile(); toast('Name gespeichert');
+      $('#wer').textContent = S.me.username + (S.me.roles.length ? ' · ' + S.me.roles.map((r) => ROLLENNAME[r]).join(', ') : '');
+    } catch (err) { fehler(err); }
   };
   $('#fPrae').onsubmit = async (e) => {
     e.preventDefault();
@@ -1590,15 +1553,16 @@ async function seiteBenutzer() {
   await ladeProfile();
   await ladeKlassen();
   main().innerHTML = `<h1>Benutzer:innen & Rollen</h1>
-    <p class="klein">Neue Benutzer:innen sind automatisch Trainer:in. Häkchen setzen speichert sofort.
-      Inaktive Personen können sich nicht mehr anmelden und erscheinen nur noch im Archiv und hier.</p>
+    <p class="klein">Neue Konten bekommen die Standardrolle (Trainer:in). Wer sich mit einem bestehenden TeoNet-Konto anmeldet, erscheint als
+      <span class="chip vielleicht">Anfrage</span> ohne Rolle: Rolle anhaken gibt den Zugang frei, „Ablehnen“ entfernt die Anfrage.
+      Häkchen setzen speichert sofort. Inaktive Personen können die Karate-App nicht mehr nutzen (andere TeoNet-Apps schon) und erscheinen nur noch im Archiv und hier.</p>
     <div class="tabelle-scroll"><table><thead><tr><th>Benutzername</th><th>Aktiv</th><th>Trainerklasse</th>${ROLLEN.map(([, l]) => `<th>${l}</th>`).join('')}<th></th></tr></thead><tbody>
     ${S.profile.slice().sort((a, b) => (b.aktiv !== false) - (a.aktiv !== false) || a.username.localeCompare(b.username, 'de')).map((p) => `<tr data-id="${p.id}" class="${p.aktiv === false ? 'inaktiv' : ''}">
-      <td>${esc(p.username)}${p.created_at > (S.vorher || '') && p.id !== S.me.id ? ' <span class="chip ja">neu</span>' : ''}</td>
+      <td>${esc(p.username)}${p.beantragt ? ' <span class="chip vielleicht">Anfrage</span>' : (p.created_at > (S.vorher || '') && p.id !== S.me.id ? ' <span class="chip ja">neu</span>' : '')}</td>
       <td><input type="checkbox" data-aktiv ${p.aktiv !== false ? 'checked' : ''} aria-label="aktiv"></td>
       <td class="klein">${klasse(p.trainerklasse) ? esc(klasse(p.trainerklasse).name) : '–'}</td>
       ${ROLLEN.map(([r]) => `<td><input type="checkbox" data-rolle="${r}" ${p.roles.includes(r) ? 'checked' : ''} aria-label="${ROLLENNAME[r]}"></td>`).join('')}
-      <td><button class="zweit klein-btn" data-reset>PIN zurücksetzen</button></td></tr>`).join('')}
+      <td>${p.beantragt ? '<button class="zweit klein-btn" data-ablehnen>Ablehnen</button>' : '<button class="zweit klein-btn" data-reset>Passwort zurücksetzen</button>'}</td></tr>`).join('')}
     </tbody></table></div>`;
   $$('tr[data-id]').forEach((tr) => {
     const id = tr.dataset.id;
@@ -1606,7 +1570,7 @@ async function seiteBenutzer() {
     ak.onchange = async () => {
       if (!admin) { ak.checked = !ak.checked; return nurAnsicht(); }
       const aktiv = ak.checked;
-      if (!aktiv && !confirm(`${name(id)} inaktiv schalten? Die Person kann sich nicht mehr anmelden. Ihre zukünftigen Einteilungen, Meldungen und Veranstaltungs-Anmeldungen werden entfernt.`)) { ak.checked = true; return; }
+      if (!aktiv && !confirm(`${name(id)} inaktiv schalten? Die Person kann die Karate-App nicht mehr nutzen. Ihre zukünftigen Einteilungen, Meldungen und Veranstaltungs-Anmeldungen werden entfernt.`)) { ak.checked = true; return; }
       try {
         await benutzerFunktion(id, aktiv ? 'aktiv' : 'inaktiv');
         toast(`${name(id)} ist jetzt ${aktiv ? 'aktiv' : 'inaktiv'}`); seiteBenutzer();
@@ -1618,13 +1582,18 @@ async function seiteBenutzer() {
       try { await q(sb.rpc('setze_rollen', { p_user: id, p_roles: rollen })); toast('Rollen gespeichert'); await ladeProfile(); zeichneNav('benutzer'); }
       catch (e) { cb.checked = !cb.checked; fehler(e); }
     });
-    $('[data-reset]', tr).onclick = async () => {
+    if ($('[data-reset]', tr)) $('[data-reset]', tr).onclick = async () => {
       if (!admin) return nurAnsicht();
-      if (!confirm(`PIN von ${name(id)} auf 000000 zurücksetzen?`)) return;
+      if (!confirm(`Passwort von ${name(id)} auf 000000 zurücksetzen? Es gilt für das ganze TeoNet-Konto; beim nächsten Anmelden muss ein neues gewählt werden.`)) return;
       try {
         await benutzerFunktion(id, 'reset');
-        toast(`PIN von ${name(id)} ist jetzt 000000`);
+        toast(`Passwort von ${name(id)} ist jetzt 000000`);
       } catch (e) { fehler(e); }
+    };
+    if ($('[data-ablehnen]', tr)) $('[data-ablehnen]', tr).onclick = async () => {
+      if (!admin) return nurAnsicht();
+      if (!confirm(`Zugangsanfrage von ${name(id)} ablehnen?`)) return;
+      try { await q(sb.rpc('zugang_ablehnen', { p_user: id })); toast('Anfrage abgelehnt'); seiteBenutzer(); } catch (e) { fehler(e); }
     };
   });
 }
@@ -1869,6 +1838,7 @@ async function seiteStart() {
 // ------------------------------------------------------------------ Benachrichtigungen nach der Anmeldung
 async function benachrichtigungen() {
   const vorher = S.vorher;
+  try { await TeoNet.nachrichten(zeigeModal); } catch (e) { console.error(e); }
   try {
     // 1) neu eingeteilt
     if (istTrainer()) {
@@ -1915,6 +1885,16 @@ async function benachrichtigungen() {
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) { S.me = null; return seiteAnmeldung(); }
+  // TeoNet: Konto gesperrt? Passwort neu? Zugang zu dieser App?
+  let st;
+  try { st = await TeoNet.status(); }
+  catch (e) { main().innerHTML = `<p class="fehler">${esc(e.message || e)}</p>`; return; }
+  if (!st.konto) { main().innerHTML = '<p class="fehler">Zu deinem Login gibt es kein TeoNet-Konto. Bitte wende dich an eine:n Superadmin.</p>'; return; }
+  if (!st.konto.aktiv) { await sb.auth.signOut(); S.me = null; return seiteAnmeldung('login', 'Dein TeoNet-Konto ist gesperrt. Bitte wende dich an eine:n Superadmin.'); }
+  if (st.konto.passwort_aendern) { S.me = null; return TeoNet.passwortSeite(st.konto); }
+  if (!st.mitglied) { S.me = null; return TeoNet.zugangSeite(st.konto); }
+  if (st.mitglied.status === 'beantragt') { S.me = null; return TeoNet.warteSeite(st.konto); }
+  S.konto = st.konto;
   S.me = { id: session.user.id, roles: [] };
   try { await ladeProfile(); await ladeKlassen(); } catch (e) { fehler(e); }
   if (!S.me.username) { // Profil fehlt (z. B. Trigger nicht eingerichtet)
