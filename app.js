@@ -8,7 +8,8 @@ const APP = Object.assign({
   prae: true,                                                   // PRAE, Trainerklassen, Verwendungszwecke
   rollen: ['trainer', 'planer', 'admin', 'beobachter', 'abrechnung'],
   fnMail: 'wochenmail', fnKalender: 'kalender', fnReset: 'reset-pin',
-  version: '0.5.1',
+  logoBild: 'icons/icon-192.png',                              // App-Icon (Anmeldeseiten)
+  version: '0.5.2',
 }, window.APP_CONFIG || {});
 
 // Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
@@ -342,7 +343,7 @@ async function route() {
 // ------------------------------------------------------------------ Anmeldung / Registrierung (TeoNet)
 const INAKTIV_TEXT = `Du bist in der App „${APP.name}“ inaktiv geschaltet. Bitte wende dich an eine:n Admin.`;
 TeoNet.init({
-  sb, gruppe: APP.gruppe, appName: APP.name, logo: APP.logo, main,
+  sb, gruppe: APP.gruppe, appName: APP.name, logo: APP.logo, logoBild: APP.logoBild, main,
   // Pflichtdaten der App
   pflichtHtml: async (vorschlag) => {
     try { await ladeKlassen(); } catch (e) { fehler(e); }

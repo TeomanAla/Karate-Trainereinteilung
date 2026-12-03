@@ -144,3 +144,6 @@ nav .version a { display: inline; padding: 0; color: var(--rot); text-decoration
 .mail-zeit select { width: auto; }
 .mail-zeit label { display: inline-flex; align-items: center; gap: .3rem; margin: 0; }
 .termin.abgesagt { opacity: .75; }
+
+/* TeoNet-Branding: App-Icon in der Kopfzeile */
+header .kopf-icon { width: 30px; height: 30px; border-radius: 7px; flex: none; object-fit: contain; }

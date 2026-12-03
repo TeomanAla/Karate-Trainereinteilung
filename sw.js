@@ -1,7 +1,7 @@
 // Service Worker: App-Dateien zwischenspeichern, Daten immer live von Supabase holen.
-const CACHE = 'karate-v33';
+const CACHE = 'karate-v34';
 const DATEIEN = ['./', 'index.html', 'styles.css', 'config.js', 'app.js', 'prae-pdf.js', 'prae-vorlage.pdf', 'teonet.js', 'vz-pdf.js', 'vz-vorlage.pdf',
-  'vendor/pdf-lib.min.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'anleitung.html', 'changelog.html'];
+  'vendor/pdf-lib.min.js', 'manifest.webmanifest', 'icons/favicon.ico', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png', 'anleitung.html', 'changelog.html'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(DATEIEN)).then(() => self.skipWaiting()));
