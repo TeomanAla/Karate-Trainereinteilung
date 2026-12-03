@@ -2,7 +2,7 @@
 'use strict';
 
 // Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 
 const CFG = window.KARATE_CONFIG;
 const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, {
@@ -1212,7 +1212,8 @@ async function seiteNachricht() {
   await ladeProfile();
   const personen = S.profile.filter((p) => p.aktiv !== false && p.roles.length && p.id !== S.me.id);
   main().innerHTML = `<h1>Nachricht senden</h1>
-    <p class="hinweis">Die Nachricht erscheint beim nächsten Öffnen der App als Popup. Dieses Popup kann man nicht ausschalten.</p>
+    <p class="hinweis">Die Nachricht erscheint beim nächsten Öffnen der App als Popup. Dieses Popup kann man nicht ausschalten.
+      Optional geht sie zusätzlich per E-Mail – auch an Personen, die E-Mails im Profil abgeschaltet haben.</p>
     <div class="karte"><form id="fNachr">
       <label for="nText" style="margin-top:0">Nachricht *</label><textarea id="nText" rows="4" maxlength="1000" required></textarea>
       <label>An wen?</label>
@@ -1220,6 +1221,7 @@ async function seiteNachricht() {
         <label><input type="radio" name="nAn" value="liste"> Ausgewählte Personen</label></div>
       <div id="nListe" hidden><p class="klein"><a href="#" id="nAlleT">alle Trainer:innen anhaken</a> · <a href="#" id="nKeine">keine</a></p>
         <div class="trainer-haken">${personen.map((p) => `<label class="check"><input type="checkbox" name="nPers" value="${p.id}" data-trainer="${p.roles.includes('trainer') ? 1 : ''}">${esc(p.username)}</label>`).join('')}</div></div>
+      <label class="check"><input type="checkbox" id="nMail"><span><b>Auch per E-Mail senden</b> (geht an alle Empfänger:innen, unabhängig von ihren Mail-Einstellungen; innerhalb von etwa einer Minute)</span></label>
       <p><button type="submit">Senden</button></p></form></div>`;
   const liste = () => $('input[name=nAn]:checked').value === 'liste';
   $$('input[name=nAn]').forEach((r) => r.onchange = () => { $('#nListe').hidden = !liste(); });
@@ -1230,10 +1232,14 @@ async function seiteNachricht() {
     if (!darfPlanen()) return nurAnsicht();
     const ids = liste() ? $$('input[name=nPers]:checked').map((c) => c.value) : null;
     if (ids && !ids.length) return toast('Bitte mindestens eine Person auswählen.');
-    if (!confirm(ids ? `Nachricht an ${ids.length} Person${ids.length === 1 ? '' : 'en'} senden?` : 'Nachricht an alle senden?')) return;
+    const mail = $('#nMail').checked;
+    if (!confirm((ids ? `Nachricht an ${ids.length} Person${ids.length === 1 ? '' : 'en'} senden?` : 'Nachricht an alle senden?') + (mail ? '\nZusätzlich per E-Mail.' : ''))) return;
     try {
-      const n = await q(sb.rpc('nachricht_senden', { p_text: $('#nText').value.trim(), p_empfaenger: ids }));
-      toast(`Nachricht an ${n} Person${n === 1 ? '' : 'en'} gesendet`); $('#nText').value = '';
+      const erg = await q(sb.rpc('nachricht_senden', { p_text: $('#nText').value.trim(), p_empfaenger: ids, p_mail: mail }));
+      const n = typeof erg === 'number' ? erg : erg?.anzahl ?? 0, ohne = erg?.ohne_mail ?? 0;
+      toast(`Nachricht an ${n} Person${n === 1 ? '' : 'en'} gesendet${mail ? ' (auch per E-Mail)' : ''}.`
+        + (ohne ? ` ${ohne} ${ohne === 1 ? 'Person hat' : 'Personen haben'} keine E-Mail-Adresse und ${ohne === 1 ? 'bekommt' : 'bekommen'} nur das Popup.` : ''), ohne ? 6000 : 3000);
+      $('#nText').value = ''; $('#nMail').checked = false;
     } catch (err) { fehler(err); }
   };
 }
