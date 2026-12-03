@@ -1,12 +1,24 @@
-/* Karate Einteilung – PWA (Supabase + GitHub Pages) */
+/* Karate Einteilung – PWA (Supabase + GitHub Pages)
+   Derselbe Code läuft auch für Schwester-Apps (z. B. AyDiosMio): deren Eigenheiten stehen in app-config.js (window.APP_CONFIG). */
 'use strict';
 
-// Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
-const VERSION = '0.5.0';
+// App-Einstellungen (Standard = Karate)
+const APP = Object.assign({
+  gruppe: 'karate', schema: 'public', name: 'Karate Einteilung', kurz: 'Karate', logo: '🥋',
+  prae: true,                                                   // PRAE, Trainerklassen, Verwendungszwecke
+  rollen: ['trainer', 'planer', 'admin', 'beobachter', 'abrechnung'],
+  fnMail: 'wochenmail', fnKalender: 'kalender', fnReset: 'reset-pin',
+  version: '0.5.1',
+}, window.APP_CONFIG || {});
 
-const CFG = window.KARATE_CONFIG;
+// Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
+const VERSION = APP.version;
+const NUR_PRAE = APP.prae ? '' : 'hidden';   // in HTML: Teile nur mit PRAE anzeigen
+
+const CFG = window.KARATE_CONFIG || window.APP_KONFIG;
 const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true },
+  db: { schema: APP.schema },
 });
 
 // ------------------------------------------------------------------ Zustand
@@ -22,7 +34,7 @@ const S = {
 const ROLLEN = [
   ['trainer', 'Trainer:in'], ['planer', 'Planer:in'], ['admin', 'Admin'], ['beobachter', 'Beobachter:in'],
   ['abrechnung', 'Abrechnung'],
-];
+].filter(([r]) => APP.rollen.includes(r));
 const ROLLENNAME = Object.fromEntries(ROLLEN);
 const WOCHENTAGE = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const WT_KURZ = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -37,6 +49,7 @@ const klasse = (id) => S.klassen.find((k) => k.id === id);
 const klasseText = (id) => (klasse(id) ? klasse(id).name : 'keine Trainerklasse angegeben');
 const klasseOptionen = (gew) => S.klassen.map((k) => `<option value="${k.id}" ${gew === k.id ? 'selected' : ''}>${esc(k.name)}</option>`).join('');
 async function ladeKlassen() {
+  if (!APP.prae) { S.klassen = []; return; }
   S.klassen = await q(sb.from('trainerklassen').select('*').order('sortierung').order('id'));
 }
 
@@ -95,7 +108,7 @@ const POPUP_ARTEN = [
   ['absage', 'Absagen', 'ein Training oder eine Veranstaltung, für die du eingeteilt bzw. angemeldet warst, wurde abgesagt', () => true],
   ['austragung', 'Austragungen', 'jemand wurde wegen Abwesenheit ausgetragen (für Planer:innen)', () => darfPlanen()],
   ['fixe_absagen', 'Fixe Absagen bestätigen', 'Erinnerung, wenn deine fixen Absagen bestätigt werden müssen', () => istTrainer()],
-  ['registrierung', 'Neue Registrierungen', 'neue Personen in der Karate-App (für Admins)', () => istAdmin()],
+  ['registrierung', 'Neue Registrierungen', `neue Personen in der App (für Admins)`, () => istAdmin()],
   ['teonet', 'TeoNet-Nachrichten', 'z. B. Zugangsanfragen (für Admins und Superadmins)', () => true],
   ['info', 'Sonstige Hinweise', 'weitere Nachrichten der App', () => true],
 ];
@@ -265,17 +278,17 @@ const SEITEN = [
   { id: 'verfuegbarkeit', titel: 'Meine Verfügbarkeit', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seiteVerfuegbarkeit },
   { id: 'abwesenheiten', titel: 'Abwesenheiten & Absagen', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seiteAbwesenheiten },
   { id: 'uebersicht', titel: 'Meine Übersicht', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seiteUebersicht },
-  { id: 'prae', titel: 'PRAE-Dokument erstellen', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seitePrae },
+  { id: 'prae', titel: 'PRAE-Dokument erstellen', gruppe: 'Trainer:in', sicht: () => APP.prae && (istTrainer() || istBeob()), render: seitePrae },
   { id: 'planen', titel: 'Einteilung planen', gruppe: 'Planung', sicht: () => sichtAlles(), render: seitePlanen },
   { id: 'planung', titel: 'Verfügbarkeitsübersicht', gruppe: 'Planung', sicht: () => sichtAlles(), render: seitePlanung },
   { id: 'nachricht', titel: 'Nachricht senden', gruppe: 'Planung', sicht: () => sichtAlles(), render: seiteNachricht },
   { id: 'archiv', titel: 'Archiv', gruppe: 'Planung', sicht: () => sichtAlles() || istAbrechnung(), render: seiteArchiv },
-  { id: 'abrechnung', titel: 'PRAE & Verwendungszwecke', gruppe: 'Abrechnung', sicht: () => istAbrechnung(), render: seiteAbrechnung },
+  { id: 'abrechnung', titel: 'PRAE & Verwendungszwecke', gruppe: 'Abrechnung', sicht: () => APP.prae && (istAbrechnung()), render: seiteAbrechnung },
   { id: 'benutzer', titel: 'Benutzer:innen & Rollen', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteBenutzer },
   { id: 'gruppen', titel: 'Gruppen', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteGruppen },
   { id: 'trainings', titel: 'Trainings', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteTrainings },
   { id: 'orte', titel: 'Trainingsorte', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteOrte },
-  { id: 'trainerklassen', titel: 'Trainerklassen & PRAE', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteKlassen },
+  { id: 'trainerklassen', titel: 'Trainerklassen & PRAE', gruppe: 'Admin', sicht: () => APP.prae && (istAdmin() || istBeob()), render: seiteKlassen },
   { id: 'sperrfristen', titel: 'Sperrfristen', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteSperrfristen },
   { id: 'konto', titel: 'TeoNet-Konto', gruppe: 'Konto', sicht: () => true, render: () => TeoNet.kontoSeite() },
   { id: 'profil', titel: 'Profil', gruppe: 'Konto', sicht: () => true, render: seiteProfil },
@@ -327,21 +340,23 @@ async function route() {
 }
 
 // ------------------------------------------------------------------ Anmeldung / Registrierung (TeoNet)
-const INAKTIV_TEXT = 'Du bist in der Karate-App inaktiv geschaltet. Bitte wende dich an eine:n Admin.';
+const INAKTIV_TEXT = `Du bist in der App „${APP.name}“ inaktiv geschaltet. Bitte wende dich an eine:n Admin.`;
 TeoNet.init({
-  sb, gruppe: 'karate', appName: CFG.APP_NAME, logo: '🥋', main,
-  // Pflichtdaten der Karate-App
+  sb, gruppe: APP.gruppe, appName: APP.name, logo: APP.logo, main,
+  // Pflichtdaten der App
   pflichtHtml: async (vorschlag) => {
     try { await ladeKlassen(); } catch (e) { fehler(e); }
     return `<label for="pfName">Name in der Einteilung</label>
       <input id="pfName" maxlength="30" value="${esc(vorschlag || '')}" required placeholder="so sehen dich die anderen">
-      <label for="pfKlasse">Trainerklasse</label>
+      ${APP.prae ? `<label for="pfKlasse">Trainerklasse</label>
       <select id="pfKlasse" required><option value="">– bitte auswählen –</option>${klasseOptionen()}</select>
-      ${S.klassen.length ? '' : '<p class="fehler klein">Es sind noch keine Trainerklassen angelegt.</p>'}`;
+      ${S.klassen.length ? '' : '<p class="fehler klein">Es sind noch keine Trainerklassen angelegt.</p>'}` : ''}`;
   },
   pflichtLesen: () => {
-    const anzeigename = $('#pfName').value.trim(), trainerklasse = $('#pfKlasse').value;
+    const anzeigename = $('#pfName').value.trim();
     if (anzeigename.length < 2) throw new Error('Bitte einen Namen für die Einteilung angeben (mindestens 2 Zeichen).');
+    if (!APP.prae) return { anzeigename };
+    const trainerklasse = $('#pfKlasse').value;
     if (!trainerklasse) throw new Error('Bitte deine Trainerklasse auswählen.');
     return { anzeigename, trainerklasse };
   },
@@ -675,8 +690,8 @@ async function seiteUebersicht() {
   ];
   const kommend = eintraege.filter((x) => !x.datum || x.datum >= h).sort((a, b) => (a.datum || '9999').localeCompare(b.datum || '9999'));
   const vergangen = eintraege.filter((x) => x.datum && x.datum < h).sort((a, b) => b.datum.localeCompare(a.datum));
-  const tabelle = (l) => l.length ? `<table><thead><tr><th>Datum</th><th>Art</th><th>Was</th><th>Ort</th><th>PRAE</th></tr></thead><tbody>
-    ${l.map((x) => `<tr><td>${esc(datumText(x.datum))}<div class="klein">${esc(x.zeit)}</div></td><td>${esc(x.art)}</td><td>${esc(x.titel)}</td><td>${esc(x.ort || '')}</td><td>${x.art === 'Veranstaltung' ? praeText(x.prae) : euro(x.prae)}</td></tr>`).join('')}
+  const tabelle = (l) => l.length ? `<table><thead><tr><th>Datum</th><th>Art</th><th>Was</th><th>Ort</th>${APP.prae ? '<th>PRAE</th>' : ''}</tr></thead><tbody>
+    ${l.map((x) => `<tr><td>${esc(datumText(x.datum))}<div class="klein">${esc(x.zeit)}</div></td><td>${esc(x.art)}</td><td>${esc(x.titel)}</td><td>${esc(x.ort || '')}</td>${APP.prae ? `<td>${x.art === 'Veranstaltung' ? praeText(x.prae) : euro(x.prae)}</td>` : ''}</tr>`).join('')}
     </tbody></table>` : '<p class="leer">Keine Einträge.</p>';
   main().innerHTML = `<h1>Meine Übersicht</h1>
     <div class="karte" id="kalBox"><p class="laden">Kalender-Link wird geladen …</p></div>
@@ -691,7 +706,7 @@ async function kalenderBox(box, neu = false) {
     if (neu) await q(sb.from('kalender_tokens').delete().eq('user_id', S.me.id));
     let t = await q(sb.from('kalender_tokens').select('token').eq('user_id', S.me.id).maybeSingle());
     if (!t) t = await q(sb.from('kalender_tokens').insert({ user_id: S.me.id }).select('token').single());
-    const url = `${CFG.SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/kalender?token=${t.token}`;
+    const url = `${CFG.SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/${APP.fnKalender}?token=${t.token}`;
     const webcal = url.replace(/^https?:/, 'webcal:');
     box.innerHTML = `<b>📅 Meine Trainings im eigenen Kalender</b>
       <p class="klein">Abonniere diesen Link in deiner Kalender-App. Neue Einteilungen, Änderungen und Absagen erscheinen dann automatisch.
@@ -736,11 +751,11 @@ async function seiteVeranstaltungen(bearbeiteId) {
     html += `<div class="karte termin${ev.abgesagt ? ' abgesagt' : ''}" data-id="${ev.id}"><div class="zeile"><div class="wachsen">
       <div class="datum">${ev.abgesagt ? `<s>${esc(ev.name)}</s> <span class="chip nein">abgesagt</span>` : esc(ev.name)}${ev.anmeldung_gesperrt && !ev.abgesagt ? ' <span class="chip">🔒 Anmeldung gesperrt</span>' : ''}</div>
       <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') : ''}${ev.location ? ' · ' + esc(ev.location) : ''}</div></div>
-      ${ich ? '<span class="chip ich">angemeldet</span>' : ''}<span class="chip">${praeText(ev.prae)}</span></div>`;
+      ${ich ? '<span class="chip ich">angemeldet</span>' : ''}${APP.prae ? `<span class="chip">${praeText(ev.prae)}</span>` : ''}</div>`;
     if (offen) {
       html += `<div class="details">
         <p><b>Wann:</b> ${esc(datumText(ev.date))}${ev.start_time ? ', ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') + ' Uhr' : ''}<br>
-        <b>PRAE:</b> ${praeText(ev.prae)}${ev.location ? `<br><b>Ort:</b> ${esc(ev.location)}` : ''}${ev.verwendungszweck ? `<br><b>Für Verwendungszweck:</b> ${esc(ev.verwendungszweck)}` : ''}</p>
+        ${APP.prae ? `<b>PRAE:</b> ${praeText(ev.prae)}` : ''}${ev.location ? `${APP.prae ? '<br>' : ''}<b>Ort:</b> ${esc(ev.location)}` : ''}${ev.verwendungszweck && APP.prae ? `<br><b>Für Verwendungszweck:</b> ${esc(ev.verwendungszweck)}` : ''}</p>
         ${ev.info ? `<p style="white-space:pre-wrap">${esc(ev.info)}</p>` : ''}
         <p><b>Angemeldet (${ang.length}):</b> ${ang.length ? ang.map((u) => `<span class="chip">${esc(name(u))}${zeigePlaner ? ` <a href="#" data-ab="${u}" title="abmelden">✕</a>` : ''}</span>`).join('') : '<span class="leer">niemand</span>'}</p>
         ${(istTrainer() || istBeob()) ? (ev.abgesagt ? '<p class="klein">Die Veranstaltung wurde abgesagt.</p>'
@@ -762,7 +777,7 @@ async function seiteVeranstaltungen(bearbeiteId) {
   const formular = (ev = {}) => {
     $('#evForm').innerHTML = `<div class="karte"><form id="fEv"><h2 style="margin-top:0">${ev.id ? 'Veranstaltung bearbeiten' : 'Neue Veranstaltung'}</h2>
       <label for="evName">Name der Veranstaltung *</label><input id="evName" required value="${esc(ev.name || '')}">
-      <label for="evPrae">PRAE in Euro</label><input id="evPrae" type="number" min="0" step="0.01" value="${ev.prae ?? ''}" placeholder="leer oder 0 = ohne PRAE">
+      <div ${NUR_PRAE}><label for="evPrae">PRAE in Euro</label><input id="evPrae" type="number" min="0" step="0.01" value="${ev.prae ?? ''}" placeholder="leer oder 0 = ohne PRAE"></div>
       <div class="raster">
         <div><label for="evDatum">Datum</label><input id="evDatum" type="date" value="${ev.date || ''}"></div>
         <div><label for="evVon">Uhrzeit von</label><input id="evVon" type="time" value="${zeit(ev.start_time)}"></div>
@@ -770,7 +785,7 @@ async function seiteVeranstaltungen(bearbeiteId) {
       </div>
       <label for="evOrt">Ort (frei eingeben oder Trainingsort wählen)</label><input id="evOrt" list="evOrte" value="${esc(ev.location || '')}">
       <datalist id="evOrte">${orteVorschlag.map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
-      <label for="evZweck">Für Verwendungszweck</label><input id="evZweck" value="${esc(ev.verwendungszweck || '')}" placeholder="z. B. Landesmeisterschaft – Betreuung">
+      <div ${NUR_PRAE}><label for="evZweck">Für Verwendungszweck</label><input id="evZweck" value="${esc(ev.verwendungszweck || '')}" placeholder="z. B. Landesmeisterschaft – Betreuung"></div>
       <label for="evInfo">Infos</label><textarea id="evInfo" rows="3">${esc(ev.info || '')}</textarea>
       <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="evAbbr">Abbrechen</button></p></form></div>`;
     $('#evAbbr').onclick = () => { $('#evForm').innerHTML = ''; };
@@ -1050,12 +1065,12 @@ async function seiteProfil() {
       <div class="zeile"><input id="pAnzeige" maxlength="30" value="${esc(S.me.username)}" style="flex:1"><button type="submit">Speichern</button></div>
       <p class="klein">So erscheinst du in der Einteilung, bei Veranstaltungen und in den Listen. Anmeldename, E-Mail und Passwort änderst du unter <a href="#konto">TeoNet-Konto</a>.</p>
       <div class="klein">Rollen: ${S.me.roles.length ? S.me.roles.map((r) => ROLLENNAME[r]).join(', ') : 'noch keine – ein:e Admin muss dich freischalten.'}</div></form></div>
-    <h2>Trainerklasse</h2>
+    <div ${NUR_PRAE}><h2>Trainerklasse</h2>
     <div class="karte"><form id="fKlasse">
       <label for="pKlasse" style="margin-top:0">Deine Trainerklasse bestimmt den PRAE-Satz pro Training${klasse(S.me.trainerklasse) ? ` (derzeit ${euro(klasse(S.me.trainerklasse).prae)})` : ''}</label>
       <select id="pKlasse" required>${S.me.trainerklasse ? '' : '<option value="">– bitte auswählen –</option>'}${klasseOptionen(S.me.trainerklasse)}</select>
       <p class="klein">Eine Änderung gilt für alle Trainings ab heute. Bereits vergangene Trainings behalten die bisherige Klasse.</p>
-      <p><button type="submit">Trainerklasse speichern</button></p></form></div>
+      <p><button type="submit">Trainerklasse speichern</button></p></form></div></div>
     <h2>E-Mails</h2>
     <div class="karte"><form id="fMail">
       <p class="klein" style="margin-top:0">Die Adresse sieht nur du. Sie wird nur für diese E-Mails verwendet.</p>
@@ -1083,7 +1098,7 @@ async function seiteProfil() {
       </div>
       <p class="klein">Nachrichten von Planer:innen werden immer angezeigt. Popups zu Tagen, die schon vorbei sind, werden nicht mehr gezeigt.</p>
       <p><button type="submit">Speichern</button></p></form></div>
-    <h2>Angaben für das PRAE-Formular</h2>
+    <div ${NUR_PRAE}><h2>Angaben für das PRAE-Formular</h2>
     <p class="hinweis">Alles ist freiwillig. Was du hier leer lässt, bleibt im PDF leer und kann dort ausgefüllt werden. Diese Angaben sehen nur du und die Abrechnung (für deine PRAE und die Verwendungszwecke).</p>
     <div class="karte"><form id="fPrae">
       <div class="raster">
@@ -1102,7 +1117,7 @@ async function seiteProfil() {
       <div>${radio('einfachbezug', [['ja', 'Ja (Einfachbezug)'], ['nein', 'Nein (Mehrfachbezug)'], ['', 'keine Angabe']])}</div>
       <label>Zahlungsmodalität</label>
       <div>${radio('zahlungsart', [['ueberweisung', 'Überweisung'], ['bar', 'Bar'], ['', 'keine Angabe']])}</div>
-      <p><button type="submit">Angaben speichern</button></p></form></div>`;
+      <p><button type="submit">Angaben speichern</button></p></form></div></div>`;
 
   $('#fKlasse').onsubmit = async (e) => {
     e.preventDefault();
@@ -1137,7 +1152,7 @@ async function seiteProfil() {
     b.disabled = true;
     try {
       await q(sb.from('prae_profile').upsert({ user_id: S.me.id, email }));
-      const { data, error } = await sb.functions.invoke('wochenmail', { body: { test: b.dataset.mailtest } });
+      const { data, error } = await sb.functions.invoke(APP.fnMail, { body: { test: b.dataset.mailtest } });
       if (error) {
         let t = ''; try { const b = await error.context.json(); t = b.error || ''; } catch { /* leer */ }
         throw new Error(t || (error.context?.status === 404 ? 'Die Edge Function „wochenmail“ ist noch nicht eingerichtet.' : error.message));
@@ -1302,7 +1317,7 @@ async function seiteArchiv() {
     if (offen) {
       const ass = (u) => s.assignments.find((a) => a.user_id === u) || {};
       html += '<div class="details">' + (ein.length ? ein.map((u) => `<div class="zeile"><span class="wachsen">${esc(name(u))}
-        <span class="klein">· ${esc(klasse(ass(u).klasse) ? klasse(ass(u).klasse).name : 'ohne Trainerklasse')} · ${ass(u).betrag == null ? 'kein Betrag' : euro(ass(u).betrag)}${ass(u).gruppe ? ' · ' + esc(ass(u).gruppe) : ''}</span></span>
+        <span class="klein">${APP.prae ? `· ${esc(klasse(ass(u).klasse) ? klasse(ass(u).klasse).name : 'ohne Trainerklasse')} · ${ass(u).betrag == null ? 'kein Betrag' : euro(ass(u).betrag)}` : ''}${ass(u).gruppe ? ' · ' + esc(ass(u).gruppe) : ''}</span></span>
         ${zeigeEdit ? `<button class="zweit klein-btn" data-raus="${u}">Austragen</button>` : ''}</div>`).join('') : '<p class="leer">Niemand eingeteilt.</p>');
       if (zeigeEdit) {
         html += `<label>Trainer:in eintragen</label><select data-rein><option value="">– auswählen –</option>
@@ -1319,13 +1334,13 @@ async function seiteArchiv() {
     const offen = S.offen.has('e' + ev.id);
     html += `<div class="karte termin" data-ev="${ev.id}"><div class="zeile"><div class="wachsen">
       <div class="datum">🏆 ${esc(ev.name)}</div>
-      <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') : ''}${ev.location ? ' · ' + esc(ev.location) : ''} · ${praeText(ev.prae)}</div>
+      <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') : ''}${ev.location ? ' · ' + esc(ev.location) : ''}${APP.prae ? ' · ' + praeText(ev.prae) : ''}</div>
       ${offen ? '' : `<div class="eingeklappt-namen">${ang.length ? ang.map((u) => `<span class="chip ${u === S.me.id ? 'ich-orange' : ''}">${esc(name(u))}</span>`).join('') : '<span class="leer">niemand</span>'}</div>`}</div>
       <span class="chip">${ang.length} dabei</span></div>`;
     if (offen) {
       html += '<div class="details">' + (ang.length ? ang.map((u) => `<div class="zeile"><span class="wachsen">${esc(name(u))}</span>
         ${zeigeEvEdit ? `<button class="zweit klein-btn" data-evraus="${u}">Entfernen</button>` : ''}</div>`).join('') : '<p class="leer">Niemand erfasst.</p>');
-      if (ev.verwendungszweck) html += `<p class="klein"><b>Für Verwendungszweck:</b> ${esc(ev.verwendungszweck)}</p>`;
+      if (ev.verwendungszweck && APP.prae) html += `<p class="klein"><b>Für Verwendungszweck:</b> ${esc(ev.verwendungszweck)}</p>`;
       if (ev.info) html += `<p class="klein" style="white-space:pre-wrap">${esc(ev.info)}</p>`;
       if (zeigeEvEdit) {
         html += `<label>Trainer:in hinzufügen</label><select data-evrein><option value="">– auswählen –</option>
@@ -1359,7 +1374,7 @@ async function seiteArchiv() {
       <div>${gruppen.map((g) => `<label class="check"><input type="checkbox" name="arGr" value="${g.id}">${esc(g.name)}</label>`).join('') || '<span class="leer">keine Gruppen angelegt</span>'}</div>
       <label>Welche Trainer:innen waren dabei?</label>
       ${trainerHaken('arTr')}
-      <p class="klein">Der PRAE-Betrag ergibt sich aus der aktuellen Trainerklasse der eingetragenen Trainer:innen.</p>
+      <p class="klein" ${NUR_PRAE}>Der PRAE-Betrag ergibt sich aus der aktuellen Trainerklasse der eingetragenen Trainer:innen.</p>
       <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="arAbbr">Abbrechen</button></p></form></div>`;
     $('#arAbbr').onclick = () => { $('#archForm').innerHTML = ''; };
     const vs = $('#arVorlage');
@@ -1398,13 +1413,13 @@ async function seiteArchiv() {
     $('#archForm').innerHTML = `<div class="karte"><form id="fArchEv"><h2 style="margin-top:0">${ev ? 'Vergangene Veranstaltung bearbeiten' : 'Vergangene Veranstaltung erfassen'}</h2>
       <label for="aeName">Name der Veranstaltung *</label><input id="aeName" required value="${esc(ev?.name || '')}">
       <div class="raster">
-        <div><label for="aePrae">PRAE in Euro</label><input id="aePrae" type="number" min="0" step="0.01" value="${ev && ev.prae != null ? ev.prae : ''}" placeholder="leer = ohne PRAE"></div>
+        <div ${NUR_PRAE}><label for="aePrae">PRAE in Euro</label><input id="aePrae" type="number" min="0" step="0.01" value="${ev && ev.prae != null ? ev.prae : ''}" placeholder="leer = ohne PRAE"></div>
         <div><label for="aeDatum">Datum *</label><input id="aeDatum" type="date" required max="${heute()}" value="${ev?.date || gestern}"></div>
         <div><label for="aeVon">Uhrzeit von</label><input id="aeVon" type="time" value="${zeit(ev?.start_time)}"></div>
         <div><label for="aeBis">Uhrzeit bis</label><input id="aeBis" type="time" value="${zeit(ev?.end_time)}"></div>
       </div>
       <label for="aeOrt">Ort</label><input id="aeOrt" list="aeOrte" value="${esc(ev?.location || '')}"><datalist id="aeOrte">${orte.map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
-      <label for="aeZweck">Für Verwendungszweck</label><input id="aeZweck" value="${esc(ev?.verwendungszweck || '')}" placeholder="z. B. Landesmeisterschaft – Betreuung">
+      <div ${NUR_PRAE}><label for="aeZweck">Für Verwendungszweck</label><input id="aeZweck" value="${esc(ev?.verwendungszweck || '')}" placeholder="z. B. Landesmeisterschaft – Betreuung"></div>
       <label for="aeInfo">Infos</label><textarea id="aeInfo" rows="2">${esc(ev?.info || '')}</textarea>
       <label>Welche Trainer:innen waren dabei?</label>
       ${trainerHaken('aeTr')}
@@ -1642,7 +1657,7 @@ function csvZuZeilen(text) {
 // ------------------------------------------------------------------ Benutzer:innen & Rollen (Admin)
 // Edge Function „reset-pin“ aufrufen und eine verständliche Fehlermeldung liefern
 async function benutzerFunktion(userId, aktion) {
-  const { data, error } = await sb.functions.invoke('reset-pin', { body: { user_id: userId, aktion } });
+  const { data, error } = await sb.functions.invoke(APP.fnReset, { body: { user_id: userId, aktion } });
   if (!error) { if (data?.error) throw new Error(data.error); return data; }
   let status = error.context?.status, text = '';
   try { const b = await error.context.json(); text = b.error || b.message || b.msg || JSON.stringify(b); }
@@ -1659,12 +1674,12 @@ async function seiteBenutzer() {
   main().innerHTML = `<h1>Benutzer:innen & Rollen</h1>
     <p class="klein">Neue Konten bekommen die Standardrolle (Trainer:in). Wer sich mit einem bestehenden TeoNet-Konto anmeldet, erscheint als
       <span class="chip vielleicht">Anfrage</span> ohne Rolle: Rolle anhaken gibt den Zugang frei, „Ablehnen“ entfernt die Anfrage.
-      Häkchen setzen speichert sofort. Inaktive Personen können die Karate-App nicht mehr nutzen (andere TeoNet-Apps schon) und erscheinen nur noch im Archiv und hier.</p>
-    <div class="tabelle-scroll"><table><thead><tr><th>Benutzername</th><th>Aktiv</th><th>Trainerklasse</th>${ROLLEN.map(([, l]) => `<th>${l}</th>`).join('')}<th></th></tr></thead><tbody>
+      Häkchen setzen speichert sofort. Inaktive Personen können diese App nicht mehr nutzen (andere TeoNet-Apps schon) und erscheinen nur noch im Archiv und hier.</p>
+    <div class="tabelle-scroll"><table><thead><tr><th>Benutzername</th><th>Aktiv</th>${APP.prae ? '<th>Trainerklasse</th>' : ''}${ROLLEN.map(([, l]) => `<th>${l}</th>`).join('')}<th></th></tr></thead><tbody>
     ${S.profile.slice().sort((a, b) => (b.aktiv !== false) - (a.aktiv !== false) || a.username.localeCompare(b.username, 'de')).map((p) => `<tr data-id="${p.id}" class="${p.aktiv === false ? 'inaktiv' : ''}">
       <td>${esc(p.username)}${p.beantragt ? ' <span class="chip vielleicht">Anfrage</span>' : (p.created_at > (S.vorher || '') && p.id !== S.me.id ? ' <span class="chip ja">neu</span>' : '')}</td>
       <td><input type="checkbox" data-aktiv ${p.aktiv !== false ? 'checked' : ''} aria-label="aktiv"></td>
-      <td class="klein">${klasse(p.trainerklasse) ? esc(klasse(p.trainerklasse).name) : '–'}</td>
+      ${APP.prae ? `<td class="klein">${klasse(p.trainerklasse) ? esc(klasse(p.trainerklasse).name) : '–'}</td>` : ''}
       ${ROLLEN.map(([r]) => `<td><input type="checkbox" data-rolle="${r}" ${p.roles.includes(r) ? 'checked' : ''} aria-label="${ROLLENNAME[r]}"></td>`).join('')}
       <td>${p.beantragt ? '<button class="zweit klein-btn" data-ablehnen>Ablehnen</button>' : '<button class="zweit klein-btn" data-reset>Passwort zurücksetzen</button>'}</td></tr>`).join('')}
     </tbody></table></div>`;
@@ -1674,7 +1689,7 @@ async function seiteBenutzer() {
     ak.onchange = async () => {
       if (!admin) { ak.checked = !ak.checked; return nurAnsicht(); }
       const aktiv = ak.checked;
-      if (!aktiv && !confirm(`${name(id)} inaktiv schalten? Die Person kann die Karate-App nicht mehr nutzen. Ihre zukünftigen Einteilungen, Meldungen und Veranstaltungs-Anmeldungen werden entfernt.`)) { ak.checked = true; return; }
+      if (!aktiv && !confirm(`${name(id)} inaktiv schalten? Die Person kann diese App nicht mehr nutzen. Ihre zukünftigen Einteilungen, Meldungen und Veranstaltungs-Anmeldungen werden entfernt.`)) { ak.checked = true; return; }
       try {
         await benutzerFunktion(id, aktiv ? 'aktiv' : 'inaktiv');
         toast(`${name(id)} ist jetzt ${aktiv ? 'aktiv' : 'inaktiv'}`); seiteBenutzer();
@@ -1740,8 +1755,7 @@ async function seiteTrainings(bearbeiteId) {
   const jahr = new Date().getFullYear();
   const gname = (id) => (gruppen.find((g) => g.id === id) || {}).name || '?';
   main().innerHTML = `<h1>Trainings</h1>
-    <p class="hinweis">Die PRAE pro Training legst du unter „Trainerklassen“ fest.
-      Ein angelegtes Training wird ab heute jede Woche bis Jahresende in die Einteilung übernommen.
+    <p class="hinweis">${APP.prae ? 'Die PRAE pro Training legst du unter „Trainerklassen“ fest. ' : ''}Ein angelegtes Training wird ab heute jede Woche bis Jahresende in die Einteilung übernommen.
       Änderungen gelten für alle zukünftigen Termine. Vergangene und archivierte Termine bleiben unverändert.</p>
     <p><button id="trNeu">+ Neues Training</button></p><div id="trForm"></div>
     ${trainings.length ? `<table><thead><tr><th>Wochentag</th><th>Zeit</th><th>Ort</th><th>Gruppen</th><th>Fixe Trainer:innen</th><th></th></tr></thead><tbody>
