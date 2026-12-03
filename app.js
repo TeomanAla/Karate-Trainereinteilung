@@ -2,7 +2,7 @@
 'use strict';
 
 // Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 const CFG = window.KARATE_CONFIG;
 const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, {
@@ -83,6 +83,23 @@ const darfPlanen = () => hat('planer') || hat('admin');
 const istAdmin = () => hat('admin');
 const istBeob = () => hat('beobachter');
 const istAbrechnung = () => hat('abrechnung');
+// Sperrfristen (Admin-Reiter „Sperrfristen“)
+const FRIST_STANDARD = { verfuegbarkeit: 0, abwesenheit: 14, kurzfristig: 2, mail_minuten: 5, fix_monate: 6, veranstaltung: 0 };
+const frist = (n) => { const v = S.einst?.['frist_' + n]; return v === undefined || v === null ? FRIST_STANDARD[n] : Number(v); };
+const kurzText = () => (frist('kurzfristig') === 0 ? 'am selben Tag' : frist('kurzfristig') === 1 ? 'heute oder morgen' : frist('kurzfristig') === 2 ? 'heute bis übermorgen' : `in den nächsten ${frist('kurzfristig')} Tagen`);
+const stundenOptionen = (wert) => Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(wert) === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00 Uhr</option>`).join('');
+const tagOptionen = (wert) => WOCHENTAGE.map((w, i) => `<option value="${i + 1}" ${Number(wert) === i + 1 ? 'selected' : ''}>${w}</option>`).join('');
+// Popup-Arten (Profil → Popups)
+const POPUP_ARTEN = [
+  ['einteilung', 'Neue Einteilungen', 'du wurdest seit deinem letzten Besuch eingeteilt', () => istTrainer()],
+  ['absage', 'Absagen', 'ein Training oder eine Veranstaltung, für die du eingeteilt bzw. angemeldet warst, wurde abgesagt', () => true],
+  ['austragung', 'Austragungen', 'jemand wurde wegen Abwesenheit ausgetragen (für Planer:innen)', () => darfPlanen()],
+  ['fixe_absagen', 'Fixe Absagen bestätigen', 'Erinnerung, wenn deine fixen Absagen bestätigt werden müssen', () => istTrainer()],
+  ['registrierung', 'Neue Registrierungen', 'neue Personen in der Karate-App (für Admins)', () => istAdmin()],
+  ['teonet', 'TeoNet-Nachrichten', 'z. B. Zugangsanfragen (für Admins und Superadmins)', () => true],
+  ['info', 'Sonstige Hinweise', 'weitere Nachrichten der App', () => true],
+];
+const popupAn = (art) => { const p = S.me?.popups || {}; if (p.aus) return false; return p[art] !== false; };
 // Abrechnung: Schalter „Veranstaltungen bearbeiten“ (gilt für Veranstaltungen und Archiv)
 const veranstaltungsSchalter = (id) => `<label class="schalter"><input type="checkbox" id="${id}" ${S.me.events_override ? 'checked' : ''}>
   <span><b>Veranstaltungen bearbeiten</b> – zukünftige und vergangene Veranstaltungen ändern</span></label>`;
@@ -223,7 +240,7 @@ function zeitraumBinden(neuLaden) {
 
 // ------------------------------------------------------------------ Daten laden
 async function ladeProfile() {
-  S.profile = await q(sb.from('profiles').select('id, username, roles, planner_override, archive_override, events_override, trainerklasse, aktiv, zuletzt_gesehen, created_at').order('username'));
+  S.profile = await q(sb.from('profiles').select('id, username, roles, planner_override, archive_override, events_override, trainerklasse, aktiv, zuletzt_gesehen, created_at, popups').order('username'));
   S.me = S.profile.find((p) => p.id === S.me?.id) || S.me;
 }
 async function ladeTermine(archiviert, mitVerfuegbarkeit) {
@@ -251,6 +268,7 @@ const SEITEN = [
   { id: 'prae', titel: 'PRAE-Dokument erstellen', gruppe: 'Trainer:in', sicht: () => istTrainer() || istBeob(), render: seitePrae },
   { id: 'planen', titel: 'Einteilung planen', gruppe: 'Planung', sicht: () => sichtAlles(), render: seitePlanen },
   { id: 'planung', titel: 'Verfügbarkeitsübersicht', gruppe: 'Planung', sicht: () => sichtAlles(), render: seitePlanung },
+  { id: 'nachricht', titel: 'Nachricht senden', gruppe: 'Planung', sicht: () => sichtAlles(), render: seiteNachricht },
   { id: 'archiv', titel: 'Archiv', gruppe: 'Planung', sicht: () => sichtAlles() || istAbrechnung(), render: seiteArchiv },
   { id: 'abrechnung', titel: 'PRAE & Verwendungszwecke', gruppe: 'Abrechnung', sicht: () => istAbrechnung(), render: seiteAbrechnung },
   { id: 'benutzer', titel: 'Benutzer:innen & Rollen', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteBenutzer },
@@ -258,7 +276,7 @@ const SEITEN = [
   { id: 'trainings', titel: 'Trainings', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteTrainings },
   { id: 'orte', titel: 'Trainingsorte', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteOrte },
   { id: 'trainerklassen', titel: 'Trainerklassen & PRAE', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteKlassen },
-  { id: 'wochenmail', titel: 'Wochen-Mail', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteWochenmail },
+  { id: 'sperrfristen', titel: 'Sperrfristen', gruppe: 'Admin', sicht: () => istAdmin() || istBeob(), render: seiteSperrfristen },
   { id: 'konto', titel: 'TeoNet-Konto', gruppe: 'Konto', sicht: () => true, render: () => TeoNet.kontoSeite() },
   { id: 'profil', titel: 'Profil', gruppe: 'Konto', sicht: () => true, render: seiteProfil },
 ];
@@ -522,7 +540,10 @@ async function seitePlanen() {
 }
 
 // ------------------------------------------------------------------ Meine Verfügbarkeit
-const SPERR_TEXT = 'Du kannst deine Verfügbarkeit nicht innerhalb von 3 Tagen ändern. Schreib eine Nachricht in die WA Gruppe oder melde dich persönlich!';
+const sperrText = () => (frist('verfuegbarkeit') > 0
+  ? `Du kannst deine Verfügbarkeit nur bis ${frist('verfuegbarkeit')} Tag${frist('verfuegbarkeit') === 1 ? '' : 'e'} vor dem Training ändern. Gib in der Trainer-WA-Gruppe Bescheid!`
+  : 'Dieses Training ist schon vorbei.');
+const EINGETEILT_TEXT = 'Du bist für dieses Training schon eingeteilt. Deine Verfügbarkeit kannst du nicht mehr ändern – gib in der Trainer-WA-Gruppe Bescheid!';
 const tageBis = (datum) => Math.round((vonIso(datum) - vonIso(heute())) / 86400000);
 
 async function seiteVerfuegbarkeit() {
@@ -532,18 +553,19 @@ async function seiteVerfuegbarkeit() {
   const [abw, fix] = await Promise.all([ladeAbwesenheiten(true), ladeFix(true)]);
   let html = '<h1>Meine Verfügbarkeit</h1>' + zeitraumHtml();
   html += `<p class="klein">Tippe auf „Kann“, „Vielleicht“ oder „Kann nicht“. Nochmals tippen entfernt die Angabe.
-    Ändern kannst du deine Angabe bis 3 Tage vor dem Training. Längere Abwesenheiten und fixe Absagen trägst du unter „Abwesenheiten & Absagen“ ein.</p>`;
+    Ändern kannst du deine Angabe, bis du für das Training eingeteilt bist${frist('verfuegbarkeit') > 0 ? ` (spätestens ${frist('verfuegbarkeit')} Tag${frist('verfuegbarkeit') === 1 ? '' : 'e'} vorher)` : ''}.
+    Abwesenheiten und fixe Absagen trägst du unter „Abwesenheiten & Absagen“ ein.</p>`;
   if (!termine.length) html += '<p class="leer">Keine Trainings in diesem Zeitraum.</p>';
   termine.forEach((s) => {
     const meinEintrag = s.availability.find((a) => a.user_id === S.me.id) || {};
     const meins = meinEintrag.status;
     const eingeteilt = s.assignments.some((a) => a.user_id === S.me.id);
     const weg = s.abgesagt ? 'Training abgesagt' : sperre(abw, fix, S.me.id, s);
-    const gesperrt = tageBis(s.date) < 3 && (meins || eingeteilt);
+    const gesperrt = eingeteilt || tageBis(s.date) < frist('verfuegbarkeit');
     let knoepfe;
     if (weg) knoepfe = `<span class="chip nein">${esc(weg)}</span>`;
     else if (gesperrt) {
-      knoepfe = `<div class="status-btns" data-id="${s.id}" data-gesperrt="1">${meins
+      knoepfe = `<div class="status-btns" data-id="${s.id}" data-gesperrt="${eingeteilt ? 'eingeteilt' : 'frist'}">${meins
         ? `<button class="${meins} an" data-st="${meins}">${STATUSNAME[meins]} 🔒</button>`
         : '<button class="an ja" data-st="">eingeteilt 🔒</button>'}</div>`;
     } else {
@@ -573,20 +595,8 @@ async function seiteVerfuegbarkeit() {
     const id = g.dataset.id, st = b.dataset.st;
     const neu = b.classList.contains('an') ? null : st;   // nochmals tippen = Angabe entfernen
     if (g.dataset.gesperrt) {
-      return zeigeModal('Änderung nicht mehr möglich', `<p>${esc(SPERR_TEXT)}</p><p><button data-ok>OK</button></p>`,
+      return zeigeModal('Änderung nicht mehr möglich', `<p>${esc(g.dataset.gesperrt === 'eingeteilt' ? EINGETEILT_TEXT : sperrText())}</p><p><button data-ok>OK</button></p>`,
         (el, zu) => { $('[data-ok]', el).onclick = () => zu(); });
-    }
-    if (g.dataset.eingeteilt) {
-      const ja = await zeigeModal('Du bist eingeteilt', `<p>Du bist bereits für dieses Training eingeteilt. Bist du dir sicher, dass du deine Verfügbarkeit ändern möchtest?</p>
-        <div class="zeile" style="margin-top:1rem"><button data-ja>Ja, trag mich aus</button><button class="zweit" data-nein>Nein, lass es so wie es ist</button></div>`,
-      (el, zu) => { $('[data-ja]', el).onclick = () => zu(true); $('[data-nein]', el).onclick = () => zu(false); });
-      if (!ja) return;
-      try {
-        await q(sb.rpc('selbst_austragen', { p_session: id, p_status: neu }));
-        toast('Du wurdest ausgetragen. Die Planer:innen wurden benachrichtigt.', 4000);
-        seiteVerfuegbarkeit();
-      } catch (e) { fehler(e); }
-      return;
     }
     try {
       const box = $(`[data-bis17="${id}"]`);
@@ -607,28 +617,45 @@ async function seiteAbwesenheiten() {
   main().innerHTML = `<h1>Abwesenheiten & Absagen</h1>
     <h2>Fixe Absagen</h2>
     <p class="hinweis">Für Trainingszeiten, zu denen du <b>nie</b> kannst, z. B. jeden Dienstag um 17:00 Uhr. Du giltst dann bei allen Trainings
-      an diesem Wochentag zu dieser Uhrzeit als „kann nicht“. Fixe Absagen müssen alle 6 Monate bestätigt werden, sonst verfallen sie.</p>
+      an diesem Wochentag zu dieser Uhrzeit als „kann nicht“. Fixe Absagen müssen alle ${frist('fix_monate')} Monate bestätigt werden, sonst verfallen sie.</p>
     <div class="karte" id="fixBox"><p class="laden">Lädt …</p></div>
-    <h2>Längere Abwesenheit eintragen</h2>
+    <h2>Abwesenheit eintragen</h2>
     <div class="karte"><form id="fAbw">
+      <div class="seg" role="radiogroup" aria-label="Art der Abwesenheit">
+        <label><input type="radio" name="abArt" value="tag" checked> Ein Tag</label>
+        <label><input type="radio" name="abArt" value="dauer"> Zeitraum</label></div>
       <div class="raster">
-        <div><label for="abVon">Von (inklusive)</label><input type="date" id="abVon" required></div>
-        <div><label for="abBis">Bis (inklusive)</label><input type="date" id="abBis" required></div>
+        <div><label for="abVon" id="abVonL">Datum</label><input type="date" id="abVon" required></div>
+        <div id="abBisBox" hidden><label for="abBis">Bis (inklusive)</label><input type="date" id="abBis"></div>
       </div>
       <label for="abNotiz">Notiz (optional)</label><input id="abNotiz" maxlength="200" placeholder="z. B. Urlaub">
       <p><button type="submit">Abwesenheit eintragen</button></p></form></div>
-    <p class="hinweis">In diesem Zeitraum giltst du bei allen Trainings als nicht verfügbar. Für Veranstaltungen kannst du dich trotzdem anmelden.</p>
+    <p class="hinweis">An diesem Tag bzw. in diesem Zeitraum giltst du bei allen Trainings als nicht verfügbar. Für Veranstaltungen kannst du dich trotzdem anmelden.
+      Bist du schon für ein Training eingeteilt, wirst du ausgetragen – das geht bis ${frist('abwesenheit')} Tage vor dem Training.</p>
     <h2>Eingetragene Abwesenheiten</h2>
     ${liste.length ? liste.map((a) => `<div class="karte zeile"><div class="wachsen"><b>${esc(datumText(a.date_from))} – ${esc(datumText(a.date_to))}</b>
       <div class="klein">${esc(a.note || '')}</div></div><button class="zweit klein-btn" data-del="${a.id}">Löschen</button></div>`).join('') : '<p class="leer">Keine Abwesenheiten eingetragen.</p>'}`;
   fixEditor($('#fixBox'), true);
+  const dauer = () => $('input[name=abArt]:checked').value === 'dauer';
+  $$('input[name=abArt]').forEach((r) => r.onchange = () => {
+    $('#abBisBox').hidden = !dauer(); $('#abBis').required = dauer(); $('#abVonL').textContent = dauer() ? 'Von (inklusive)' : 'Datum';
+  });
   $('#abVon').onchange = () => { if (!$('#abBis').value) $('#abBis').value = $('#abVon').value; };
   $('#fAbw').onsubmit = async (e) => {
     e.preventDefault();
     if (!darf) return nurAnsicht();
-    const v = $('#abVon').value, b = $('#abBis').value;
+    const v = $('#abVon').value, b = dauer() ? $('#abBis').value : v;
     if (b < v) return toast('„Bis“ darf nicht vor „Von“ liegen.');
-    try { await q(sb.from('absences').insert({ user_id: S.me.id, date_from: v, date_to: b, note: $('#abNotiz').value || null })); toast('Gespeichert'); seiteAbwesenheiten(); } catch (err) { fehler(err); }
+    try {
+      await q(sb.rpc('abwesenheit_eintragen', { p_von: v, p_bis: b, p_notiz: $('#abNotiz').value || null }));
+      toast('Gespeichert'); seiteAbwesenheiten();
+    } catch (err) {
+      const m = /ABWESENHEIT_FRIST:(\d+)/.exec(err?.message || '');
+      if (!m) return fehler(err);
+      const n = Number(m[1]);
+      zeigeModal('Abwesenheit nicht möglich', `<p>${dauer() ? 'In diesem Zeitraum' : 'An diesem Tag'} bist du für ein oder mehrere Trainings eingeteilt, und mindestens eines davon ist weniger als ${n} Tage entfernt. Gib in der Trainer-WA-Gruppe Bescheid!</p>
+        <p class="klein">Die Abwesenheit wurde nicht eingetragen.</p><p><button data-ok>OK</button></p>`, (el, zu) => { $('[data-ok]', el).onclick = () => zu(); });
+    }
   };
   $$('[data-del]').forEach((b) => b.onclick = async () => {
     if (!darf) return nurAnsicht();
@@ -704,9 +731,10 @@ async function seiteVeranstaltungen(bearbeiteId) {
     const ang = ev.event_registrations.map((r) => r.user_id);
     const ich = ang.includes(S.me.id);
     const vorbei = ev.date && ev.date < h;
+    const fristVorbei = ev.date && tageBis(ev.date) < frist('veranstaltung');
     const offen = S.offen.has(ev.id);
-    html += `<div class="karte termin" data-id="${ev.id}"><div class="zeile"><div class="wachsen">
-      <div class="datum">${esc(ev.name)}</div>
+    html += `<div class="karte termin${ev.abgesagt ? ' abgesagt' : ''}" data-id="${ev.id}"><div class="zeile"><div class="wachsen">
+      <div class="datum">${ev.abgesagt ? `<s>${esc(ev.name)}</s> <span class="chip nein">abgesagt</span>` : esc(ev.name)}${ev.anmeldung_gesperrt && !ev.abgesagt ? ' <span class="chip">🔒 Anmeldung gesperrt</span>' : ''}</div>
       <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') : ''}${ev.location ? ' · ' + esc(ev.location) : ''}</div></div>
       ${ich ? '<span class="chip ich">angemeldet</span>' : ''}<span class="chip">${praeText(ev.prae)}</span></div>`;
     if (offen) {
@@ -715,11 +743,16 @@ async function seiteVeranstaltungen(bearbeiteId) {
         <b>PRAE:</b> ${praeText(ev.prae)}${ev.location ? `<br><b>Ort:</b> ${esc(ev.location)}` : ''}${ev.verwendungszweck ? `<br><b>Für Verwendungszweck:</b> ${esc(ev.verwendungszweck)}` : ''}</p>
         ${ev.info ? `<p style="white-space:pre-wrap">${esc(ev.info)}</p>` : ''}
         <p><b>Angemeldet (${ang.length}):</b> ${ang.length ? ang.map((u) => `<span class="chip">${esc(name(u))}${zeigePlaner ? ` <a href="#" data-ab="${u}" title="abmelden">✕</a>` : ''}</span>`).join('') : '<span class="leer">niemand</span>'}</p>
-        ${(istTrainer() || istBeob()) ? (vorbei ? '<p class="klein">Die Veranstaltung ist vorbei.</p>'
+        ${(istTrainer() || istBeob()) ? (ev.abgesagt ? '<p class="klein">Die Veranstaltung wurde abgesagt.</p>'
+          : vorbei ? '<p class="klein">Die Veranstaltung ist vorbei.</p>'
+          : ev.anmeldung_gesperrt ? '<p class="klein">🔒 Die Anmeldung ist gesperrt – nur Planer:innen können noch ein- oder austragen.</p>'
+          : fristVorbei ? `<p class="klein">An- und Abmelden geht nur bis ${frist('veranstaltung')} Tage vorher – gib in der Trainer-WA-Gruppe Bescheid.</p>`
           : `<button data-anmelden="${ich ? 'ab' : 'an'}">${ich ? 'Abmelden' : 'Anmelden'}</button>`) : ''}
-        ${zeigePlaner ? `<label>Trainer:in anmelden</label><select data-plus><option value="">– auswählen –</option>
+        ${zeigePlaner ? `${ev.abgesagt ? '' : `<label>Trainer:in anmelden</label><select data-plus><option value="">– auswählen –</option>
           ${trainerListe().filter((p) => !ang.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.username)}</option>`).join('')}</select>
-          <p><button class="zweit klein-btn" data-bearb>Bearbeiten</button> <button class="zweit klein-btn" data-loe>Löschen</button></p>` : ''}
+          <label class="check"><input type="checkbox" data-sperre ${ev.anmeldung_gesperrt ? 'checked' : ''}>Anmeldung sperren (nur Planer:innen können ein- und austragen)</label>`}
+          <p><button class="zweit klein-btn" data-bearb>Bearbeiten</button> <button class="zweit klein-btn" data-absage="${ev.abgesagt ? 'zurueck' : 'ab'}">${ev.abgesagt ? 'Absage zurücknehmen' : 'Absagen'}</button>
+            <button class="zweit klein-btn" data-loe>Löschen</button></p>` : ''}
       </div>`;
     }
     html += '</div>';
@@ -788,6 +821,20 @@ async function seiteVeranstaltungen(bearbeiteId) {
     });
     const bearb = $('[data-bearb]', k);
     if (bearb) bearb.onclick = () => formular(ev);
+    const sperre = $('[data-sperre]', k);
+    if (sperre) sperre.onchange = async () => {
+      if (!planer) { sperre.checked = !sperre.checked; return nurAnsicht(); }
+      try { await q(sb.from('events').update({ anmeldung_gesperrt: sperre.checked }).eq('id', id)); toast(sperre.checked ? 'Anmeldung gesperrt' : 'Anmeldung wieder offen'); seiteVeranstaltungen(); }
+      catch (e) { sperre.checked = !sperre.checked; fehler(e); }
+    };
+    const absage = $('[data-absage]', k);
+    if (absage) absage.onclick = async () => {
+      if (!planer) return nurAnsicht();
+      const ab = absage.dataset.absage === 'ab';
+      if (ab && !confirm(`„${ev.name}“ absagen? Alle Angemeldeten werden benachrichtigt und abgemeldet.\nInnerhalb von ${frist('mail_minuten')} Minuten kannst du die Absage zurücknehmen (die Anmeldungen kommen dann zurück).`)) return;
+      try { await q(sb.rpc('veranstaltung_absagen', { p_id: id, p_abgesagt: ab })); toast(ab ? 'Veranstaltung abgesagt' : 'Absage zurückgenommen'); seiteVeranstaltungen(); }
+      catch (e) { fehler(e); }
+    };
     const loe = $('[data-loe]', k);
     if (loe) loe.onclick = async () => {
       if (!planer) return nurAnsicht();
@@ -827,7 +874,7 @@ async function praeDatenLaden(userId, jahr, monat) {
   const [ein, reg, prof] = await Promise.all([
     q(sb.from('assignments').select('betrag, sessions!inner(date, start_time, abgesagt)').eq('user_id', userId).eq('sessions.abgesagt', false)
       .gte('sessions.date', von).lte('sessions.date', grenze)),
-    q(sb.from('event_registrations').select('events!inner(name, date, start_time, prae, verwendungszweck)').eq('user_id', userId)
+    q(sb.from('event_registrations').select('events!inner(name, date, start_time, prae, verwendungszweck, abgesagt)').eq('user_id', userId)
       .gte('events.date', von).lte('events.date', bis)),
     userId === S.me.id ? q(sb.from('prae_profile').select('*').eq('user_id', userId).maybeSingle())
       : q(sb.rpc('prae_angaben', { p_user: userId })).then((x) => (Array.isArray(x) ? x[0] : x) || {}),
@@ -841,7 +888,7 @@ async function praeDatenLaden(userId, jahr, monat) {
     eintraege.push({ datum: s.date, zeit: s.start_time || '', betrag: Number(betrag), zweck: 'Training' });
   });
   // Veranstaltungen ohne PRAE (leer oder 0 €) werden nicht aufgelistet
-  reg.filter(({ events: ev }) => hatPrae(ev.prae)).forEach(({ events: ev }) => eintraege.push({ datum: ev.date, zeit: ev.start_time || '', betrag: Number(ev.prae), zweck: ev.verwendungszweck || '', name: ev.name }));
+  reg.filter(({ events: ev }) => hatPrae(ev.prae) && !ev.abgesagt).forEach(({ events: ev }) => eintraege.push({ datum: ev.date, zeit: ev.start_time || '', betrag: Number(ev.prae), zweck: ev.verwendungszweck || '', name: ev.name }));
   eintraege.sort((a, b) => (a.datum + a.zeit).localeCompare(b.datum + b.zeit));
   const tage = {};
   eintraege.forEach((e) => { const t = Number(e.datum.slice(8, 10)); tage[t] = Math.round(((tage[t] || 0) + e.betrag) * 100) / 100; });
@@ -995,9 +1042,6 @@ async function seiteAbrechnung() {
 // ------------------------------------------------------------------ Profil
 async function seiteProfil() {
   const p = (await q(sb.from('prae_profile').select('*').eq('user_id', S.me.id).maybeSingle())) || {};
-  const einst = hatRolle() ? await q(sb.from('einstellungen').select('*').eq('id', 1).maybeSingle()) : null;
-  const mailWann = einst ? (einst.wochenmail_aktiv ? `Jeden ${WOCHENTAGE[einst.wochenmail_tag - 1]} um ${einst.wochenmail_stunde}:00 Uhr` : 'Derzeit vom Verein pausiert –') : 'Einmal pro Woche';
-  const mailTage = einst?.wochenmail_tage || 7;
   const radio = (feld, optionen) => optionen.map(([w, l]) => `<label class="check"><input type="radio" name="${feld}" value="${w}" ${(p[feld] || '') === w ? 'checked' : ''}>${l}</label>`).join('');
   const txt = (id, label, ph = '') => `<div><label for="p_${id}">${label}</label><input id="p_${id}" value="${esc(p[id] || '')}" placeholder="${ph}"></div>`;
   main().innerHTML = `<h1>Profil</h1>
@@ -1017,15 +1061,28 @@ async function seiteProfil() {
       <p class="klein" style="margin-top:0">Die Adresse sieht nur du. Sie wird nur für diese E-Mails verwendet.</p>
       <label for="pMail">E-Mail-Adresse</label><input id="pMail" type="email" autocomplete="email" value="${esc(p.email || '')}" placeholder="name@beispiel.at">
       <p class="klein" style="margin-bottom:0">Welche E-Mails möchtest du bekommen?</p>
-      <div class="mail-option"><label class="check"><input type="checkbox" id="pWoche" ${p.wochenmail ? 'checked' : ''}><span><b>Wöchentliche Übersicht:</b> ${esc(mailWann)} deine Trainings der nächsten ${mailTage} Tage (Datum, Uhrzeit, Ort, Gruppen, wer noch eingeteilt ist und Notizen)</span></label>
+      <div class="mail-option"><div class="wachsen"><label class="check"><input type="checkbox" id="pWoche" ${p.wochenmail ? 'checked' : ''}><span><b>Wochenübersicht:</b> deine Trainings und Veranstaltungen der nächsten Tage (Datum, Uhrzeit, Ort, Gruppen, wer noch eingeteilt ist und Notizen)</span></label>
+          <div class="mail-zeit"><select id="pWTag" aria-label="Tag">${tagOptionen(p.woche_tag ?? 7)}</select><select id="pWStunde" aria-label="Uhrzeit">${stundenOptionen(p.woche_stunde ?? 18)}</select>
+            <label class="klein">für <input id="pWTage" type="number" min="1" max="31" value="${p.woche_tage ?? 7}" style="width:4.2rem"> Tage</label></div></div>
         <button type="button" class="zweit klein-btn" data-mailtest="woche">Testen</button></div>
-      <div class="mail-option"><label class="check"><input type="checkbox" id="pAbsage" ${p.mail_absage !== false ? 'checked' : ''}><span><b>Kurzfristige Absage:</b> ein Training, für das du eingeteilt bist, wird kurzfristig (heute bis übermorgen) abgesagt</span></label>
+      ${istTrainer() ? `<div class="mail-option"><div class="wachsen"><label class="check"><input type="checkbox" id="pErinnerung" ${p.erinnerung !== false ? 'checked' : ''}><span><b>Erinnerung Verfügbarkeit:</b> wenn dir für die nächste Woche (Mo–So) noch mindestens eine Meldung fehlt – mit Link zur Verfügbarkeit</span></label>
+          <div class="mail-zeit"><select id="pETag" aria-label="Tag">${tagOptionen(p.erinnerung_tag ?? 4)}</select><select id="pEStunde" aria-label="Uhrzeit">${stundenOptionen(p.erinnerung_stunde ?? 18)}</select></div></div>
+        <button type="button" class="zweit klein-btn" data-mailtest="erinnerung">Testen</button></div>` : ''}
+      <div class="mail-option"><label class="check"><input type="checkbox" id="pAbsage" ${p.mail_absage !== false ? 'checked' : ''}><span><b>Kurzfristige Absage:</b> ein Training oder eine Veranstaltung, für die du eingeteilt bzw. angemeldet bist, wird kurzfristig (${esc(kurzText())}) abgesagt</span></label>
         <button type="button" class="zweit klein-btn" data-mailtest="absage">Testen</button></div>
-      <div class="mail-option"><label class="check"><input type="checkbox" id="pEinteilung" ${p.mail_einteilung !== false ? 'checked' : ''}><span><b>Kurzfristige Änderung der Einteilung:</b> du wirst kurzfristig (heute bis übermorgen) eingetragen oder ausgetragen, oder du wirst ohne deine Zusage eingeteilt</span></label>
+      <div class="mail-option"><label class="check"><input type="checkbox" id="pEinteilung" ${p.mail_einteilung !== false ? 'checked' : ''}><span><b>Kurzfristige Änderung der Einteilung:</b> du wirst kurzfristig (${esc(kurzText())}) eingetragen oder ausgetragen, oder du wirst ohne deine Zusage eingeteilt</span></label>
         <button type="button" class="zweit klein-btn" data-mailtest="einteilung">Testen</button></div>
-      <p class="klein">Absagen und Änderungen kommen 5 Minuten nach der letzten Änderung, mehrere gesammelt in einer E-Mail. Wird eine Änderung in diesen 5 Minuten rückgängig gemacht, kommt keine E-Mail.
-        Der Test schickt dir sofort eine Beispiel-E-Mail.</p>
+      <p class="klein">Uhrzeiten sind Wiener Zeit. Absagen und Änderungen kommen ${frist('mail_minuten')} Minuten nach der letzten Änderung, mehrere gesammelt in einer E-Mail; wird eine Änderung in dieser Zeit rückgängig gemacht, kommt keine E-Mail.
+        Der Test schickt dir sofort eine Beispiel-E-Mail (vorher speichern).</p>
       <div class="zeile" style="margin-top:.5rem"><button type="submit">Speichern</button></div></form></div>
+    <h2>Popups</h2>
+    <div class="karte"><form id="fPopups">
+      <label class="check" style="margin-top:0"><input type="checkbox" id="popAn" ${S.me.popups?.aus ? '' : 'checked'}><b>Popups beim Öffnen der App anzeigen</b></label>
+      <div id="popArten" ${S.me.popups?.aus ? 'hidden' : ''}>
+        ${POPUP_ARTEN.filter(([, , , sicht]) => sicht()).map(([id, titel, text]) => `<label class="check" style="display:flex;align-items:flex-start"><input type="checkbox" data-popup="${id}" ${S.me.popups?.[id] === false ? '' : 'checked'} style="margin-top:.25rem"><span><b>${esc(titel)}:</b> ${esc(text)}</span></label>`).join('')}
+      </div>
+      <p class="klein">Nachrichten von Planer:innen werden immer angezeigt. Popups zu Tagen, die schon vorbei sind, werden nicht mehr gezeigt.</p>
+      <p><button type="submit">Speichern</button></p></form></div>
     <h2>Angaben für das PRAE-Formular</h2>
     <p class="hinweis">Alles ist freiwillig. Was du hier leer lässt, bleibt im PDF leer und kann dort ausgefüllt werden. Diese Angaben sehen nur du und die Abrechnung (für deine PRAE und die Verwendungszwecke).</p>
     <div class="karte"><form id="fPrae">
@@ -1057,12 +1114,22 @@ async function seiteProfil() {
     e.preventDefault();
     const email = $('#pMail').value.trim(), woche = $('#pWoche').checked;
     if (!email && (woche || $('#pAbsage').checked || $('#pEinteilung').checked)) toast('Ohne E-Mail-Adresse bekommst du keine E-Mails.', 4000);
+    const daten = { user_id: S.me.id, email: email || null, wochenmail: woche && !!email,
+      woche_tag: Number($('#pWTag').value), woche_stunde: Number($('#pWStunde').value), woche_tage: Math.min(31, Math.max(1, Number($('#pWTage').value) || 7)),
+      mail_absage: $('#pAbsage').checked, mail_einteilung: $('#pEinteilung').checked };
+    if ($('#pErinnerung')) Object.assign(daten, { erinnerung: $('#pErinnerung').checked, erinnerung_tag: Number($('#pETag').value), erinnerung_stunde: Number($('#pEStunde').value) });
     try {
-      await q(sb.from('prae_profile').upsert({ user_id: S.me.id, email: email || null, wochenmail: woche && !!email,
-        mail_absage: $('#pAbsage').checked, mail_einteilung: $('#pEinteilung').checked }));
+      await q(sb.from('prae_profile').upsert(daten));
       if (email) toast('Gespeichert');
     }
     catch (err) { fehler(err); }
+  };
+  $('#popAn').onchange = () => { $('#popArten').hidden = !$('#popAn').checked; };
+  $('#fPopups').onsubmit = async (e) => {
+    e.preventDefault();
+    const popups = { aus: !$('#popAn').checked };
+    $$('[data-popup]').forEach((cb) => { if (!cb.checked) popups[cb.dataset.popup] = false; });
+    try { await q(sb.rpc('setze_popups', { p_popups: popups })); S.me.popups = popups; toast('Gespeichert'); } catch (err) { fehler(err); }
   };
   $$('[data-mailtest]').forEach((b) => b.onclick = async () => {
     const email = $('#pMail').value.trim();
@@ -1138,6 +1205,37 @@ async function seitePlanung() {
     S.offen.has(id) ? S.offen.delete(id) : S.offen.add(id);
     seitePlanung();
   }));
+}
+
+// ------------------------------------------------------------------ Nachricht senden (Planer:innen)
+async function seiteNachricht() {
+  await ladeProfile();
+  const personen = S.profile.filter((p) => p.aktiv !== false && p.roles.length && p.id !== S.me.id);
+  main().innerHTML = `<h1>Nachricht senden</h1>
+    <p class="hinweis">Die Nachricht erscheint beim nächsten Öffnen der App als Popup. Dieses Popup kann man nicht ausschalten.</p>
+    <div class="karte"><form id="fNachr">
+      <label for="nText" style="margin-top:0">Nachricht *</label><textarea id="nText" rows="4" maxlength="1000" required></textarea>
+      <label>An wen?</label>
+      <div class="seg" role="radiogroup"><label><input type="radio" name="nAn" value="alle" checked> Alle</label>
+        <label><input type="radio" name="nAn" value="liste"> Ausgewählte Personen</label></div>
+      <div id="nListe" hidden><p class="klein"><a href="#" id="nAlleT">alle Trainer:innen anhaken</a> · <a href="#" id="nKeine">keine</a></p>
+        <div class="trainer-haken">${personen.map((p) => `<label class="check"><input type="checkbox" name="nPers" value="${p.id}" data-trainer="${p.roles.includes('trainer') ? 1 : ''}">${esc(p.username)}</label>`).join('')}</div></div>
+      <p><button type="submit">Senden</button></p></form></div>`;
+  const liste = () => $('input[name=nAn]:checked').value === 'liste';
+  $$('input[name=nAn]').forEach((r) => r.onchange = () => { $('#nListe').hidden = !liste(); });
+  $('#nAlleT').onclick = (e) => { e.preventDefault(); $$('input[name=nPers]').forEach((c) => { c.checked = !!c.dataset.trainer; }); };
+  $('#nKeine').onclick = (e) => { e.preventDefault(); $$('input[name=nPers]').forEach((c) => { c.checked = false; }); };
+  $('#fNachr').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!darfPlanen()) return nurAnsicht();
+    const ids = liste() ? $$('input[name=nPers]:checked').map((c) => c.value) : null;
+    if (ids && !ids.length) return toast('Bitte mindestens eine Person auswählen.');
+    if (!confirm(ids ? `Nachricht an ${ids.length} Person${ids.length === 1 ? '' : 'en'} senden?` : 'Nachricht an alle senden?')) return;
+    try {
+      const n = await q(sb.rpc('nachricht_senden', { p_text: $('#nText').value.trim(), p_empfaenger: ids }));
+      toast(`Nachricht an ${n} Person${n === 1 ? '' : 'en'} gesendet`); $('#nText').value = '';
+    } catch (err) { fehler(err); }
+  };
 }
 
 // ------------------------------------------------------------------ Archiv
@@ -1630,7 +1728,8 @@ async function seiteGruppen() {
 async function seiteTrainings(bearbeiteId) {
   const admin = istAdmin();
   const gruppen = await q(sb.from('groups').select('*').order('name'));
-  const trainings = await q(sb.from('trainings').select('*, orte(name), training_groups(group_id)').order('weekday').order('start_time'));
+  await ladeProfile();
+  const trainings = await q(sb.from('trainings').select('*, orte(name), training_groups(group_id), training_trainer(user_id)').order('weekday').order('start_time'));
   const orte = await q(sb.from('orte').select('*').order('name'));
   const jahr = new Date().getFullYear();
   const gname = (id) => (gruppen.find((g) => g.id === id) || {}).name || '?';
@@ -1639,9 +1738,10 @@ async function seiteTrainings(bearbeiteId) {
       Ein angelegtes Training wird ab heute jede Woche bis Jahresende in die Einteilung übernommen.
       Änderungen gelten für alle zukünftigen Termine. Vergangene und archivierte Termine bleiben unverändert.</p>
     <p><button id="trNeu">+ Neues Training</button></p><div id="trForm"></div>
-    ${trainings.length ? `<table><thead><tr><th>Wochentag</th><th>Zeit</th><th>Ort</th><th>Gruppen</th><th></th></tr></thead><tbody>
+    ${trainings.length ? `<table><thead><tr><th>Wochentag</th><th>Zeit</th><th>Ort</th><th>Gruppen</th><th>Fixe Trainer:innen</th><th></th></tr></thead><tbody>
       ${trainings.map((t) => `<tr data-id="${t.id}"><td>${WOCHENTAGE[t.weekday - 1]}</td><td>${zeit(t.start_time)}–${zeit(t.end_time)}</td>
         <td>${esc(t.orte?.name || '')}</td><td>${esc(t.training_groups.map((x) => gname(x.group_id)).join(', '))}</td>
+        <td>${esc((t.training_trainer || []).map((x) => name(x.user_id)).join(', ')) || '<span class="leer">–</span>'}</td>
         <td><button class="zweit klein-btn" data-bearb>Bearbeiten</button> <button class="zweit klein-btn" data-loe>Löschen</button></td></tr>`).join('')}
       </tbody></table>` : '<p class="leer">Noch keine Trainings.</p>'}
     <h2>Neues Jahr</h2>
@@ -1650,6 +1750,7 @@ async function seiteTrainings(bearbeiteId) {
 
   const formular = (t = {}) => {
     const gew = (t.training_groups || []).map((x) => x.group_id);
+    const fixT = (t.training_trainer || []).map((x) => x.user_id);
     $('#trForm').innerHTML = `<div class="karte"><form id="fTr"><h2 style="margin-top:0">${t.id ? 'Training bearbeiten' : 'Neues Training'}</h2>
       <div class="raster">
         <div><label for="trWt">Wochentag</label><select id="trWt">${WOCHENTAGE.map((w, i) => `<option value="${i + 1}" ${t.weekday === i + 1 ? 'selected' : ''}>${w}</option>`).join('')}</select></div>
@@ -1661,8 +1762,12 @@ async function seiteTrainings(bearbeiteId) {
       ${orte.length ? '' : '<p class="klein fehler">Lege zuerst unter „Trainingsorte“ einen Ort an.</p>'}
       <label>Welche Gruppe(n) trainieren?</label>
       <div>${gruppen.length ? gruppen.map((g) => `<label class="check"><input type="checkbox" name="trGr" value="${g.id}" ${gew.includes(g.id) ? 'checked' : ''}>${esc(g.name)}</label>`).join('') : '<span class="leer">Lege zuerst unter „Gruppen“ Gruppen an.</span>'}</div>
+      <label>Fixe Trainer:innen</label>
+      <p class="klein" style="margin-top:0">Werden automatisch in alle zukünftigen Termine eingeteilt (außer sie sind an dem Tag abwesend oder haben eine fixe Absage).
+        Bereits eingeteilte Trainer:innen und Notizen bleiben erhalten. Wird jemand entfernt, wird er/sie aus den zukünftigen Terminen ausgetragen.</p>
+      <div class="trainer-haken">${trainerListe().map((p) => `<label class="check"><input type="checkbox" name="trTr" value="${p.id}" ${fixT.includes(p.id) ? 'checked' : ''}>${esc(p.username)}</label>`).join('') || '<span class="leer">keine Trainer:innen</span>'}</div>
       <label for="trJahr">Termine erzeugen für das Kalenderjahr</label><input id="trJahr" type="number" value="${jahr}" min="${jahr}" style="max-width:8rem">
-      ${t.id ? '<p class="warnung">Wird der Wochentag geändert, werden alle zukünftigen Termine dieses Trainings samt Meldungen und Einteilungen neu angelegt.</p>' : ''}
+      ${t.id ? '<p class="warnung">Änderungen werden in alle zukünftigen Termine übernommen. Wird der Wochentag geändert, werden die Termine verschoben: Einteilungen und Notizen bleiben, die Verfügbarkeits-Meldungen werden zurückgesetzt.</p>' : ''}
       <p><button type="submit">Speichern</button> <button type="button" class="zweit" id="trAbbr">Abbrechen</button></p></form></div>`;
     $('#trAbbr').onclick = () => { $('#trForm').innerHTML = ''; };
     $('#fTr').onsubmit = async (e) => {
@@ -1673,6 +1778,7 @@ async function seiteTrainings(bearbeiteId) {
           p_id: t.id || null, p_weekday: Number($('#trWt').value), p_start: $('#trVon').value, p_end: $('#trBis').value,
           p_ort: $('#trOrt').value,
           p_groups: $$('input[name=trGr]:checked').map((x) => x.value), p_jahr: Number($('#trJahr').value),
+          p_trainer: $$('input[name=trTr]:checked').map((x) => x.value),
         }));
         toast('Training gespeichert'); seiteTrainings();
       } catch (err) { fehler(err); }
@@ -1775,30 +1881,39 @@ async function seiteKlassen() {
   });
 }
 
-// ------------------------------------------------------------------ Wochen-Mail (Admin)
-async function seiteWochenmail() {
+// ------------------------------------------------------------------ Sperrfristen (Admin)
+async function seiteSperrfristen() {
   const admin = istAdmin();
-  const e = await q(sb.from('einstellungen').select('*').eq('id', 1).single());
-  main().innerHTML = `<h1>Wochen-Mail</h1>
-    <p class="hinweis">Alle, die im Profil „Ja, schick mir jede Woche meine Trainings“ angehakt haben, bekommen zum eingestellten Zeitpunkt eine E-Mail
-      mit ihren Trainings der nächsten Tage (Versand vor 14 Uhr: ab dem selben Tag, sonst ab dem nächsten Tag). Wer nicht eingeteilt ist, bekommt keine Mail.</p>
-    <div class="karte"><form id="fWm">
-      <label class="check" style="margin-top:0"><input type="checkbox" id="wmAktiv" ${e.wochenmail_aktiv ? 'checked' : ''}><b>Wochen-Mail verschicken</b></label>
-      <div class="raster">
-        <div><label for="wmTag">Wochentag</label><select id="wmTag">${WOCHENTAGE.map((w, i) => `<option value="${i + 1}" ${e.wochenmail_tag === i + 1 ? 'selected' : ''}>${w}</option>`).join('')}</select></div>
-        <div><label for="wmTage">Wie viele Tage im Voraus?</label><input id="wmTage" type="number" min="1" max="31" required value="${e.wochenmail_tage || 7}"></div>
-        <div><label for="wmStunde">Uhrzeit (Wiener Zeit)</label><select id="wmStunde">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${e.wochenmail_stunde === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00 Uhr</option>`).join('')}</select></div>
-      </div>
-      <p class="klein">Zuletzt verschickt: ${e.wochenmail_zuletzt ? esc(datumText(e.wochenmail_zuletzt)) : 'noch nie'}</p>
-      <p><button type="submit">Speichern</button></p></form></div>
-    <p class="klein">Damit der Versand funktioniert, müssen die Edge Function „wochenmail“ und der Zeitplan eingerichtet sein (siehe EINRICHTUNG.md, Schritt 4c).</p>`;
-  $('#fWm').onsubmit = async (ev) => {
-    ev.preventDefault();
+  S.einst = await q(sb.from('einstellungen').select('*').eq('id', 1).single());
+  const FELDER = [
+    ['verfuegbarkeit', 'Verfügbarkeit ändern', 'Tage vor dem Training', 0, 60,
+      'Bis wie viele Tage vor dem Training darf man „Kann / Vielleicht / Kann nicht“ noch ändern? Unabhängig davon geht es nicht mehr, sobald man eingeteilt ist. 0 = bis zum Trainingstag.'],
+    ['abwesenheit', 'Abwesenheit trotz Einteilung', 'Tage vor dem Training', 0, 90,
+      'Wer eingeteilt ist, kann sich über eine Abwesenheit nur bis so viele Tage vorher austragen. Danach gibt es den Hinweis, in der Trainer-WA-Gruppe Bescheid zu geben.'],
+    ['veranstaltung', 'Selbst an- und abmelden bei Veranstaltungen', 'Tage vor der Veranstaltung', 0, 90,
+      'Bis wann sich Trainer:innen selbst an- oder abmelden können (Planer:innen jederzeit). 0 = bis zum Veranstaltungstag.'],
+    ['kurzfristig', '„Kurzfristig“ für E-Mails', 'Tage ab heute', 0, 14,
+      'Einteilungen, Austragungen und Absagen in diesem Zeitraum lösen eine Sofort-E-Mail aus (2 = heute bis übermorgen).'],
+    ['mail_minuten', 'Wartezeit für Sofort-E-Mails', 'Minuten', 1, 120,
+      'So lange wartet die App, bevor sie eine Sofort-E-Mail verschickt. In dieser Zeit lässt sich eine Absage noch zurücknehmen (die Einteilung wird dann wiederhergestellt).'],
+    ['fix_monate', 'Fixe Absagen bestätigen', 'Monate', 1, 24,
+      'Nach so vielen Monaten müssen fixe Absagen bestätigt werden, sonst gelten sie nicht mehr.'],
+  ];
+  main().innerHTML = `<h1>Sperrfristen</h1>
+    <p class="hinweis">Hier stellst du alle Fristen der App ein. Änderungen gelten sofort für alle.</p>
+    <form id="fFrist">${FELDER.map(([id, titel, einheit, min, max, text]) => `<div class="karte">
+      <label for="f_${id}" style="margin-top:0"><b>${esc(titel)}</b></label>
+      <div class="zeile"><input id="f_${id}" type="number" min="${min}" max="${max}" value="${frist(id)}" style="width:6rem" required> <span>${esc(einheit)}</span>
+        <span class="klein">(Standard: ${FRIST_STANDARD[id]})</span></div>
+      <p class="klein" style="margin-bottom:0">${esc(text)}</p></div>`).join('')}
+      <p><button type="submit">Speichern</button></p></form>`;
+  $('#fFrist').onsubmit = async (e) => {
+    e.preventDefault();
     if (!admin) return nurAnsicht();
-    try {
-      await q(sb.from('einstellungen').update({ wochenmail_aktiv: $('#wmAktiv').checked, wochenmail_tag: Number($('#wmTag').value), wochenmail_stunde: Number($('#wmStunde').value), wochenmail_tage: Math.min(31, Math.max(1, Number($('#wmTage').value) || 7)) }).eq('id', 1));
-      toast($('#wmAktiv').checked ? `Gespeichert: jeden ${WOCHENTAGE[Number($('#wmTag').value) - 1]} um ${$('#wmStunde').value}:00 Uhr, die nächsten ${$('#wmTage').value} Tage` : 'Gespeichert: Wochen-Mail ist ausgeschaltet');
-    } catch (err) { fehler(err); }
+    const daten = {};
+    FELDER.forEach(([id, , , min, max]) => { daten['frist_' + id] = Math.min(max, Math.max(min, Math.round(Number($('#f_' + id).value) || 0))); });
+    try { await q(sb.from('einstellungen').update(daten).eq('id', 1)); Object.assign(S.einst, daten); toast('Sperrfristen gespeichert'); seiteSperrfristen(); }
+    catch (err) { fehler(err); }
   };
 }
 
@@ -1813,7 +1928,7 @@ async function seiteStart() {
   const liste = ein.map((a) => ({ ...a.sessions, gruppe: a.gruppe }));
   // Veranstaltungen der nächsten 14 Tage (alle, eigene Anmeldung markiert)
   const evs = await q(sb.from('events').select('id, name, date, start_time, end_time, location, prae, event_registrations(user_id)')
-    .eq('archived', false).gte('date', h).lte('date', bis14).order('date').order('start_time', { nullsFirst: true }));
+    .eq('archived', false).eq('abgesagt', false).gte('date', h).lte('date', bis14).order('date').order('start_time', { nullsFirst: true }));
   const gueltig = liste.filter((s) => !s.abgesagt);
   const zaehle = (von, bis) => ({
     gehalten: gueltig.filter((s) => s.date >= von && s.date <= bis && s.date < h).length,
@@ -1852,10 +1967,10 @@ async function seiteStart() {
 // ------------------------------------------------------------------ Benachrichtigungen nach der Anmeldung
 async function benachrichtigungen() {
   const vorher = S.vorher;
-  try { await TeoNet.nachrichten(zeigeModal); } catch (e) { console.error(e); }
+  if (popupAn('teonet')) { try { await TeoNet.nachrichten(zeigeModal); } catch (e) { console.error(e); } }
   try {
     // 1) neu eingeteilt
-    if (istTrainer()) {
+    if (istTrainer() && popupAn('einteilung')) {
       const neu = await q(sb.from('assignments').select('gruppe, created_at, sessions!inner(date, start_time, end_time, group_names, archived)')
         .eq('user_id', S.me.id).gt('created_at', vorher).eq('sessions.archived', false).gte('sessions.date', heute()));
       if (neu.length) {
@@ -1866,7 +1981,7 @@ async function benachrichtigungen() {
       }
     }
     // 2) neue Registrierungen (Admins)
-    if (istAdmin()) {
+    if (istAdmin() && popupAn('registrierung')) {
       const neueUser = S.profile.filter((p) => p.created_at > vorher && p.id !== S.me.id);
       if (neueUser.length) {
         await zeigeModal('Neue Registrierungen', `<p>Seit deiner letzten Anmeldung haben sich registriert:</p>
@@ -1875,18 +1990,21 @@ async function benachrichtigungen() {
       }
     }
     // 3) Nachrichten (z. B. an Planer:innen: jemand hat sich ausgetragen)
-    const nachr = await q(sb.from('nachrichten').select('*').eq('empfaenger', S.me.id).eq('gelesen', false).order('erstellt'));
+    //    Nachrichten von Planer:innen immer; andere je nach Popup-Einstellung; vergangene Tage nicht mehr
+    const alle = await q(sb.from('nachrichten').select('*').eq('empfaenger', S.me.id).eq('gelesen', false).order('erstellt'));
+    const nachr = alle.filter((n) => (n.art || 'info') === 'planer' || ((!n.bezug_datum || n.bezug_datum >= heute()) && popupAn(n.art || 'info')));
     if (nachr.length) {
-      await zeigeModal('Nachrichten', `<ul class="liste">${nachr.map((n) => `<li><span class="klein">${esc(new Date(n.erstellt).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}</span><br>${esc(n.text)}</li>`).join('')}</ul>
-        ${darfPlanen() ? '<p><button data-planen>Zu „Einteilung planen“</button></p>' : ''}`,
-      (el, zu) => { const b = $('[data-planen]', el); if (b) b.onclick = () => { location.hash = '#planen'; zu(); }; });
-      await q(sb.from('nachrichten').update({ gelesen: true }).in('id', nachr.map((n) => n.id)));
+      const vonPlaner = nachr.some((n) => n.art === 'planer');
+      await zeigeModal(vonPlaner ? 'Nachricht' : 'Nachrichten', `<ul class="liste">${nachr.map((n) => `<li><span class="klein">${esc(new Date(n.erstellt).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}</span><br><span style="white-space:pre-wrap">${esc(n.text)}</span></li>`).join('')}</ul>
+        ${darfPlanen() && nachr.some((n) => n.art === 'austragung' || n.art === 'info') ? '<p><button data-planen>Zu „Einteilung planen“</button></p>' : '<p><button data-ok>OK</button></p>'}`,
+      (el, zu) => { const b = $('[data-planen]', el); if (b) b.onclick = () => { location.hash = '#planen'; zu(); }; const o = $('[data-ok]', el); if (o) o.onclick = () => zu(); });
     }
+    if (alle.length) await q(sb.from('nachrichten').update({ gelesen: true }).in('id', alle.map((n) => n.id)));
     // 4) fixe Absagen bestätigen
-    if (istTrainer()) {
+    if (istTrainer() && popupAn('fixe_absagen')) {
       const fix = await ladeFix(true);
       if (fix.some((f) => !fixGueltig(f))) {
-        await zeigeModal('Fixe Absagen bestätigen', `<p>Deine fixen Absagen sind älter als 6 Monate und gelten erst wieder, wenn du sie bestätigst.
+        await zeigeModal('Fixe Absagen bestätigen', `<p>Deine fixen Absagen sind älter als ${frist('fix_monate')} Monate und gelten erst wieder, wenn du sie bestätigst.
           Passe sie bei Bedarf an und tippe dann auf „Alle fixen Absagen bestätigen“.</p><div data-fixbox></div>`,
         (el, zu) => fixEditor($('[data-fixbox]', el), true, (art) => { if (art === 'bestaetigt') setTimeout(zu, 400); }));
       }
@@ -1911,6 +2029,7 @@ async function start() {
   S.konto = st.konto;
   S.me = { id: session.user.id, roles: [] };
   try { await ladeProfile(); await ladeKlassen(); } catch (e) { fehler(e); }
+  try { S.einst = await q(sb.from('einstellungen').select('*').eq('id', 1).maybeSingle()); } catch (e) { S.einst = null; }
   if (!S.me.username) { // Profil fehlt (z. B. Trigger nicht eingerichtet)
     main().innerHTML = '<p class="fehler">Dein Profil wurde nicht gefunden. Bitte wende dich an eine:n Admin.</p>';
     return;

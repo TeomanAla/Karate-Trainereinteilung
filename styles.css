@@ -136,3 +136,11 @@ details.karte summary { cursor: pointer; }
 .bis17 { margin: .5rem 0 0; font-size: .9rem; color: var(--grau); }
 nav .version { padding: .9rem 1.25rem 1.2rem; font-size: .75rem; color: var(--grau); text-align: center; }
 nav .version a { display: inline; padding: 0; color: var(--rot); text-decoration: underline; }
+
+/* 0.4.0 */
+.seg { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: .4rem 0; }
+.seg label { display: inline-flex; align-items: center; gap: .35rem; margin: 0; font-weight: normal; }
+.mail-zeit { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .3rem 0 0 1.8rem; }
+.mail-zeit select { width: auto; }
+.mail-zeit label { display: inline-flex; align-items: center; gap: .3rem; margin: 0; }
+.termin.abgesagt { opacity: .75; }
