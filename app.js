@@ -9,8 +9,17 @@ const APP = Object.assign({
   rollen: ['trainer', 'planer', 'admin', 'beobachter', 'abrechnung'],
   fnMail: 'wochenmail', fnKalender: 'kalender', fnReset: 'reset-pin',
   logoBild: 'icons/icon-192.png',                              // App-Icon (Anmeldeseiten)
-  version: '0.6.0',
+  abZeit: false,                                                // false: Häkchen „kann bis 17:00 kommen“; true: Trainer:in trägt „kann erst ab …“ selbst ein (Spalte availability.ab_zeit)
+  version: '0.6.1',
 }, window.APP_CONFIG || {});
+// Beispieltexte in Eingabefeldern (je App in app-config.js unter platzhalter überschreibbar)
+APP.platzhalter = Object.assign({
+  notiz: 'z. B. Gürtelprüfung, Pratzen mitnehmen …',
+  ort: 'Name des Ortes, z. B. Turnsaal Volksschule',
+  gruppe: 'Name der Gruppe',
+  abwesenheit: 'z. B. Urlaub',
+}, (window.APP_CONFIG || {}).platzhalter || {});
+const PH = APP.platzhalter;
 
 // Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
 const VERSION = APP.version;
@@ -281,7 +290,7 @@ async function ladeProfile() {
 }
 async function ladeTermine(archiviert, mitVerfuegbarkeit) {
   const [v, b] = zeitraumGrenzen();
-  const felder = '*, assignments(user_id, klasse, betrag, gruppe, created_at)' + (mitVerfuegbarkeit ? ', availability(user_id, status, bis_17)' : '');
+  const felder = '*, assignments(user_id, klasse, betrag, gruppe, created_at)' + (mitVerfuegbarkeit ? `, availability(user_id, status, ${APP.abZeit ? 'ab_zeit' : 'bis_17'})` : '');
   return q(sb.from('sessions').select(felder).eq('archived', archiviert)
     .gte('date', iso(v)).lte('date', iso(b)).order('date').order('start_time'));
 }
@@ -391,8 +400,13 @@ TeoNet.init({
 const seiteAnmeldung = (modus, meldung) => TeoNet.anmeldeSeite(modus, meldung);
 
 // ------------------------------------------------------------------ Einteilung (Übersicht für alle)
-// „kann bis 17:00 kommen“ als Zusatz in Klammern
-const bis17 = (s, uid) => ((s.availability || []).some((a) => a.user_id === uid && a.bis_17 && a.status !== 'nein') ? ' (bis 17:00)' : '');
+// „kann bis 17:00 kommen“ bzw. „kann erst ab …“ (APP.abZeit) als Zusatz in Klammern
+const bis17 = (s, uid) => {
+  const a = (s.availability || []).find((x) => x.user_id === uid && x.status !== 'nein');
+  if (!a) return '';
+  if (APP.abZeit) return a.ab_zeit ? ` (ab ${zeit(a.ab_zeit)})` : '';
+  return a.bis_17 ? ' (bis 17:00)' : '';
+};
 function trainerChips(s) {
   if (!s.assignments.length) return '<span class="leer">noch niemand</span>';
   return s.assignments.slice().sort((a, b) => name(a.user_id).localeCompare(name(b.user_id), 'de'))
@@ -484,7 +498,7 @@ async function seitePlanen() {
         <option value="">${kandidaten.length ? '– auswählen –' : (ueber ? 'keine weiteren Trainer:innen' : 'keine Zusagen')}</option>
         ${kandidaten.map((p) => `<option value="${p.id}">${esc(p.username + bis17(s, p.id))}${zusagenSet.has(p.id) ? ' ✓' : ''}${sperre(abw, fix, p.id, s) ? ' (' + sperre(abw, fix, p.id, s) + ')' : ''}</option>`).join('')}</select>
         <label for="notiz-${s.id}">Notiz zum Training</label>
-        <textarea id="notiz-${s.id}" data-notiz rows="2" placeholder="z. B. Gürtelprüfung, Pratzen mitnehmen …">${esc(s.notiz || '')}</textarea>
+        <textarea id="notiz-${s.id}" data-notiz rows="2" placeholder="${esc(PH.notiz)}">${esc(s.notiz || '')}</textarea>
         <div class="zeile" style="margin-top:.5rem">
           <button class="klein-btn" data-notizok>Notiz speichern</button>
           <label class="check" style="margin:0 0 0 auto"><input type="checkbox" data-abgesagt ${s.abgesagt ? 'checked' : ''}>Training abgesagt</label>
@@ -619,11 +633,25 @@ async function seiteVerfuegbarkeit() {
       <div class="datum">${esc(terminText(s))}${eingeteilt ? ' <span class="chip ich-orange">eingeteilt</span>' : ''}</div>
       <div class="klein">${esc(s.location)} · ${gruppenText(s)}</div></div>
       ${knoepfe}</div>
-      <label class="check bis17" data-bis17="${s.id}" ${zeig17 ? '' : 'hidden'}><input type="checkbox" ${meinEintrag.bis_17 ? 'checked' : ''} ${sperr17 ? 'disabled' : ''}>kann bis 17:00 kommen</label></div>`;
+      ${APP.abZeit
+    ? `<label class="check bis17" data-bis17="${s.id}" ${zeig17 ? '' : 'hidden'}>kann erst ab <input type="time" class="ab-zeit" value="${zeit(meinEintrag.ab_zeit || '')}" ${sperr17 ? 'disabled' : ''}> Uhr <span class="klein">(leer lassen = ganze Zeit)</span></label>`
+    : `<label class="check bis17" data-bis17="${s.id}" ${zeig17 ? '' : 'hidden'}><input type="checkbox" ${meinEintrag.bis_17 ? 'checked' : ''} ${sperr17 ? 'disabled' : ''}>kann bis 17:00 kommen</label>`}</div>`;
   });
   main().innerHTML = html;
   zeitraumBinden(seiteVerfuegbarkeit);
-  $$('[data-bis17] input').forEach((cb) => cb.onchange = async () => {
+  $$('[data-bis17] input.ab-zeit').forEach((inp) => {
+    let alt = inp.value;
+    inp.onchange = async () => {
+      if (!darf) { inp.value = alt; return nurAnsicht(); }
+      const id = inp.closest('[data-bis17]').dataset.bis17;
+      try {
+        await q(sb.from('availability').update({ ab_zeit: inp.value || null, updated_at: new Date().toISOString() }).eq('session_id', id).eq('user_id', S.me.id));
+        alt = inp.value;
+        toast(inp.value ? `Vermerkt: kann erst ab ${inp.value} Uhr` : 'Vermerk entfernt');
+      } catch (e) { inp.value = alt; fehler(e); }
+    };
+  });
+  $$('[data-bis17] input[type=checkbox]').forEach((cb) => cb.onchange = async () => {
     if (!darf) { cb.checked = !cb.checked; return nurAnsicht(); }
     const id = cb.closest('[data-bis17]').dataset.bis17;
     try {
@@ -643,9 +671,9 @@ async function seiteVerfuegbarkeit() {
       const mit17 = neu === 'ja' || neu === 'vielleicht';
       if (neu === null) await q(sb.from('availability').delete().eq('session_id', id).eq('user_id', S.me.id));
       else await q(sb.from('availability').upsert({ session_id: id, user_id: S.me.id, status: neu, updated_at: new Date().toISOString(),
-        ...(mit17 ? {} : { bis_17: false }) }));
+        ...(mit17 ? {} : APP.abZeit ? { ab_zeit: null } : { bis_17: false }) }));
       $$('button', g).forEach((x) => x.classList.toggle('an', x === b && neu !== null));
-      if (box) { box.hidden = !mit17; if (!mit17) $('input', box).checked = false; }
+      if (box) { box.hidden = !mit17; if (!mit17) { const i = $('input', box); i.checked = false; if (i.type === 'time') i.value = ''; } }
     } catch (e) { fehler(e); }
   }));
 }
@@ -668,7 +696,7 @@ async function seiteAbwesenheiten() {
         <div><label for="abVon" id="abVonL">Datum</label><input type="date" id="abVon" required></div>
         <div id="abBisBox" hidden><label for="abBis">Bis (inklusive)</label><input type="date" id="abBis"></div>
       </div>
-      <label for="abNotiz">Notiz (optional)</label><input id="abNotiz" maxlength="200" placeholder="z. B. Urlaub">
+      <label for="abNotiz">Notiz (optional)</label><input id="abNotiz" maxlength="200" placeholder="${esc(PH.abwesenheit)}">
       <p><button type="submit">Abwesenheit eintragen</button></p></form></div>
     <p class="hinweis">An diesem Tag bzw. in diesem Zeitraum giltst du bei allen Trainings als nicht verfügbar. Für Veranstaltungen kannst du dich trotzdem anmelden.
       Bist du schon für ein Training eingeteilt, wirst du ausgetragen – das geht bis ${frist('abwesenheit')} Tage vor dem Training.</p>
@@ -1750,7 +1778,7 @@ async function seiteGruppen() {
   const admin = istAdmin();
   const gruppen = await q(sb.from('groups').select('*').order('name'));
   main().innerHTML = `<h1>Gruppen</h1>
-    <div class="karte"><form id="fGr" class="zeile"><input id="grName" class="wachsen" placeholder="Name der Gruppe" required style="flex:1">
+    <div class="karte"><form id="fGr" class="zeile"><input id="grName" class="wachsen" placeholder="${esc(PH.gruppe)}" required style="flex:1">
       <button type="submit">Anlegen</button></form></div>
     ${gruppen.length ? gruppen.map((g) => `<div class="karte zeile" data-id="${g.id}"><input value="${esc(g.name)}" style="flex:1" data-name>
       <button class="zweit klein-btn" data-speichern>Umbenennen</button><button class="zweit klein-btn" data-loe>Löschen</button></div>`).join('') : '<p class="leer">Noch keine Gruppen.</p>'}`;
@@ -1856,7 +1884,7 @@ async function seiteOrte() {
   const orte = await q(sb.from('orte').select('*').order('name'));
   main().innerHTML = `<h1>Trainingsorte</h1>
     <p class="klein">Diese Orte stehen beim Anlegen von Trainings zur Auswahl. Eine Umbenennung gilt auch für alle offenen Termine.</p>
-    <div class="karte"><form id="fOrt" class="zeile"><input id="ortName" placeholder="Name des Ortes, z. B. Turnsaal Volksschule" required style="flex:1">
+    <div class="karte"><form id="fOrt" class="zeile"><input id="ortName" placeholder="${esc(PH.ort)}" required style="flex:1">
       <button type="submit">Anlegen</button></form></div>
     ${orte.length ? orte.map((o) => `<div class="karte zeile" data-id="${o.id}"><input value="${esc(o.name)}" style="flex:1" data-name>
       <button class="zweit klein-btn" data-speichern>Umbenennen</button><button class="zweit klein-btn" data-loe>Löschen</button></div>`).join('') : '<p class="leer">Noch keine Orte.</p>'}`;
