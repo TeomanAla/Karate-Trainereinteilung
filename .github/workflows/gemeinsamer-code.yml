@@ -1,0 +1,60 @@
+# Die Karate-App ist die Quelle für den gemeinsamen Code (app.js, teonet.js).
+# AyDiosMio, Kochbuch und Superadmin holen ihn sich stündlich von hier.
+# Dieser Workflow frischt nach jeder Änderung an diesen Dateien die sw.js auf,
+# damit auch Karate-Nutzer die neuen Dateien bekommen – wie in den anderen Apps.
+# Die Versionsnummer im CACHE-Namen bleibt unangetastet.
+name: Gemeinsamen Code markieren
+
+on:
+  push:
+    branches: [main]
+    paths: [app.js, teonet.js]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: gemeinsamer-code
+  cancel-in-progress: false
+
+jobs:
+  markieren:
+    runs-on: ubuntu-latest
+    env:
+      DATEIEN: app.js teonet.js
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: sw.js auffrischen
+        id: markieren
+        run: |
+          stand=$(cat $DATEIEN | sha256sum | cut -c1-12)
+          if grep -q "^// Gemeinsamer Code: $stand\$" sw.js; then
+            echo "sw.js ist schon aktuell."
+            echo "neu=nein" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if grep -q '^// Gemeinsamer Code: ' sw.js; then
+            sed -i "s|^// Gemeinsamer Code: .*|// Gemeinsamer Code: $stand|" sw.js
+          else
+            printf '// Gemeinsamer Code: %s\n' "$stand" >> sw.js
+          fi
+          git diff --stat
+          echo "neu=ja" >> "$GITHUB_OUTPUT"
+
+      - name: Speichern
+        if: steps.markieren.outputs.neu == 'ja'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -am "sw.js nach Änderung am gemeinsamen Code aufgefrischt"
+          git pull --rebase --quiet
+          git push
+
+      - name: Seite neu veröffentlichen
+        if: steps.markieren.outputs.neu == 'ja'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds" || echo "Neuaufbau wird ohnehin durch den Push ausgelöst."
