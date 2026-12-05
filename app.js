@@ -9,7 +9,7 @@ const APP = Object.assign({
   rollen: ['trainer', 'planer', 'admin', 'beobachter', 'abrechnung'],
   fnMail: 'wochenmail', fnKalender: 'kalender', fnReset: 'reset-pin',
   logoBild: 'icons/icon-192.png',                              // App-Icon (Anmeldeseiten)
-  version: '0.5.5',
+  version: '0.6.0',
 }, window.APP_CONFIG || {});
 
 // Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
@@ -1098,6 +1098,7 @@ async function seiteProfil() {
     <div class="karte"><form id="fMail">
       <p class="klein" style="margin-top:0">Die Adresse sieht nur du. Sie wird nur für diese E-Mails verwendet.</p>
       <label for="pMail">E-Mail-Adresse</label><input id="pMail" type="email" autocomplete="email" value="${esc(p.email || '')}" placeholder="name@beispiel.at">
+      ${TeoNet.spamHinweis}
       <p class="klein" style="margin-bottom:0">Welche E-Mails möchtest du bekommen?</p>
       <div class="mail-option"><div class="wachsen"><label class="check"><input type="checkbox" id="pWoche" ${p.wochenmail ? 'checked' : ''}><span><b>Wochenübersicht:</b> deine Trainings und Veranstaltungen der nächsten Tage (Datum, Uhrzeit, Ort, Gruppen, wer noch eingeteilt ist und Notizen)</span></label>
           <div class="mail-zeit"><select id="pWTag" aria-label="Tag">${tagOptionen(p.woche_tag ?? 7)}</select><select id="pWStunde" aria-label="Uhrzeit">${stundenOptionen(p.woche_stunde ?? 18)}</select>
@@ -1697,8 +1698,9 @@ async function seiteBenutzer() {
   await ladeProfile();
   await ladeKlassen();
   main().innerHTML = `<h1>Benutzer:innen & Rollen</h1>
-    <p class="klein">Neue Konten bekommen die Standardrolle (Trainer:in). Wer sich mit einem bestehenden TeoNet-Konto anmeldet, erscheint als
-      <span class="chip vielleicht">Anfrage</span> ohne Rolle: Rolle anhaken gibt den Zugang frei, „Ablehnen“ entfernt die Anfrage.
+    <div id="regEinst"></div>
+    <p class="klein">Wer freigeschaltet werden muss (siehe oben), erscheint als
+      <span class="chip vielleicht">Anfrage</span> ohne Rolle: Rolle anhaken gibt den Zugang frei, „Ablehnen“ entfernt die Anfrage. Alle anderen bekommen sofort die Standardrolle (Trainer:in).
       Häkchen setzen speichert sofort. Inaktive Personen können diese App nicht mehr nutzen (andere TeoNet-Apps schon) und erscheinen nur noch im Archiv und hier.</p>
     <div class="tabelle-scroll"><table><thead><tr><th>Benutzername</th><th>Aktiv</th>${APP.prae ? '<th>Trainerklasse</th>' : ''}${ROLLEN.map(([, l]) => `<th>${l}</th>`).join('')}<th></th></tr></thead><tbody>
     ${S.profile.slice().sort((a, b) => (b.aktiv !== false) - (a.aktiv !== false) || a.username.localeCompare(b.username, 'de')).map((p) => `<tr data-id="${p.id}" class="${p.aktiv === false ? 'inaktiv' : ''}">
@@ -1708,6 +1710,7 @@ async function seiteBenutzer() {
       ${ROLLEN.map(([r]) => `<td><input type="checkbox" data-rolle="${r}" ${p.roles.includes(r) ? 'checked' : ''} aria-label="${ROLLENNAME[r]}"></td>`).join('')}
       <td>${p.beantragt ? '<button class="zweit klein-btn" data-ablehnen>Ablehnen</button>' : '<button class="zweit klein-btn" data-reset>Passwort zurücksetzen</button>'}</td></tr>`).join('')}
     </tbody></table></div>`;
+  TeoNet.registrierungKarte($('#regEinst'), { nurAnsicht: !admin }).catch(console.error);
   $$('tr[data-id]').forEach((tr) => {
     const id = tr.dataset.id;
     const ak = $('[data-aktiv]', tr);
