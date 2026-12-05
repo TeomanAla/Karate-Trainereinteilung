@@ -9,8 +9,7 @@ const APP = Object.assign({
   rollen: ['trainer', 'planer', 'admin', 'beobachter', 'abrechnung'],
   fnMail: 'wochenmail', fnKalender: 'kalender', fnReset: 'reset-pin',
   logoBild: 'icons/icon-192.png',                              // App-Icon (Anmeldeseiten)
-  abZeit: false,                                                // false: Häkchen „kann bis 17:00 kommen“; true: Trainer:in trägt „kann erst ab …“ selbst ein (Spalte availability.ab_zeit)
-  version: '0.6.1',
+  version: '0.7.0',
 }, window.APP_CONFIG || {});
 // Beispieltexte in Eingabefeldern (je App in app-config.js unter platzhalter überschreibbar)
 APP.platzhalter = Object.assign({
@@ -290,7 +289,7 @@ async function ladeProfile() {
 }
 async function ladeTermine(archiviert, mitVerfuegbarkeit) {
   const [v, b] = zeitraumGrenzen();
-  const felder = '*, assignments(user_id, klasse, betrag, gruppe, created_at)' + (mitVerfuegbarkeit ? `, availability(user_id, status, ${APP.abZeit ? 'ab_zeit' : 'bis_17'})` : '');
+  const felder = '*, assignments(user_id, klasse, betrag, gruppe, created_at)' + (mitVerfuegbarkeit ? ', availability(user_id, status, ab_zeit)' : '');
   return q(sb.from('sessions').select(felder).eq('archived', archiviert)
     .gte('date', iso(v)).lte('date', iso(b)).order('date').order('start_time'));
 }
@@ -400,12 +399,10 @@ TeoNet.init({
 const seiteAnmeldung = (modus, meldung) => TeoNet.anmeldeSeite(modus, meldung);
 
 // ------------------------------------------------------------------ Einteilung (Übersicht für alle)
-// „kann bis 17:00 kommen“ bzw. „kann erst ab …“ (APP.abZeit) als Zusatz in Klammern
+// „kann erst ab …“ (selbst eingetragene Uhrzeit, Spalte availability.ab_zeit) als Zusatz in Klammern
 const bis17 = (s, uid) => {
   const a = (s.availability || []).find((x) => x.user_id === uid && x.status !== 'nein');
-  if (!a) return '';
-  if (APP.abZeit) return a.ab_zeit ? ` (ab ${zeit(a.ab_zeit)})` : '';
-  return a.bis_17 ? ' (bis 17:00)' : '';
+  return a && a.ab_zeit ? ` (ab ${zeit(a.ab_zeit)})` : '';
 };
 function trainerChips(s) {
   if (!s.assignments.length) return '<span class="leer">noch niemand</span>';
@@ -633,9 +630,7 @@ async function seiteVerfuegbarkeit() {
       <div class="datum">${esc(terminText(s))}${eingeteilt ? ' <span class="chip ich-orange">eingeteilt</span>' : ''}</div>
       <div class="klein">${esc(s.location)} · ${gruppenText(s)}</div></div>
       ${knoepfe}</div>
-      ${APP.abZeit
-    ? `<label class="check bis17" data-bis17="${s.id}" ${zeig17 ? '' : 'hidden'}>kann erst ab <input type="time" class="ab-zeit" value="${zeit(meinEintrag.ab_zeit || '')}" ${sperr17 ? 'disabled' : ''}> Uhr <span class="klein">(leer lassen = ganze Zeit)</span></label>`
-    : `<label class="check bis17" data-bis17="${s.id}" ${zeig17 ? '' : 'hidden'}><input type="checkbox" ${meinEintrag.bis_17 ? 'checked' : ''} ${sperr17 ? 'disabled' : ''}>kann bis 17:00 kommen</label>`}</div>`;
+      <label class="check bis17" data-bis17="${s.id}" ${zeig17 ? '' : 'hidden'}>kann erst ab <input type="time" class="ab-zeit" value="${zeit(meinEintrag.ab_zeit || '')}" ${sperr17 ? 'disabled' : ''}> Uhr <span class="klein">(leer lassen = ganze Zeit)</span></label></div>`;
   });
   main().innerHTML = html;
   zeitraumBinden(seiteVerfuegbarkeit);
@@ -651,14 +646,6 @@ async function seiteVerfuegbarkeit() {
       } catch (e) { inp.value = alt; fehler(e); }
     };
   });
-  $$('[data-bis17] input[type=checkbox]').forEach((cb) => cb.onchange = async () => {
-    if (!darf) { cb.checked = !cb.checked; return nurAnsicht(); }
-    const id = cb.closest('[data-bis17]').dataset.bis17;
-    try {
-      await q(sb.from('availability').update({ bis_17: cb.checked, updated_at: new Date().toISOString() }).eq('session_id', id).eq('user_id', S.me.id));
-      toast(cb.checked ? 'Vermerkt: kann bis 17:00 kommen' : 'Vermerk entfernt');
-    } catch (e) { cb.checked = !cb.checked; fehler(e); }
-  });
   $$('.status-btns').forEach((g) => $$('button', g).forEach((b) => b.onclick = async () => {
     if (!darf) return nurAnsicht();
     const id = g.dataset.id, st = b.dataset.st;
@@ -671,9 +658,9 @@ async function seiteVerfuegbarkeit() {
       const mit17 = neu === 'ja' || neu === 'vielleicht';
       if (neu === null) await q(sb.from('availability').delete().eq('session_id', id).eq('user_id', S.me.id));
       else await q(sb.from('availability').upsert({ session_id: id, user_id: S.me.id, status: neu, updated_at: new Date().toISOString(),
-        ...(mit17 ? {} : APP.abZeit ? { ab_zeit: null } : { bis_17: false }) }));
+        ...(mit17 ? {} : { ab_zeit: null }) }));
       $$('button', g).forEach((x) => x.classList.toggle('an', x === b && neu !== null));
-      if (box) { box.hidden = !mit17; if (!mit17) { const i = $('input', box); i.checked = false; if (i.type === 'time') i.value = ''; } }
+      if (box) { box.hidden = !mit17; if (!mit17) $('input', box).value = ''; }
     } catch (e) { fehler(e); }
   }));
 }
