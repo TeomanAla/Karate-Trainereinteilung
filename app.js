@@ -9,7 +9,7 @@ const APP = Object.assign({
   rollen: ['trainer', 'planer', 'admin', 'beobachter', 'abrechnung'],
   fnMail: 'wochenmail', fnKalender: 'kalender', fnReset: 'reset-pin',
   logoBild: 'icons/icon-192.png',                              // App-Icon (Anmeldeseiten)
-  version: '0.5.2',
+  version: '0.5.3',
 }, window.APP_CONFIG || {});
 
 // Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
@@ -47,7 +47,6 @@ const TAETIGKEITEN = [
 const STATUSNAME = { ja: 'Kann', vielleicht: 'Vielleicht', nein: 'Kann nicht' };
 // Trainerklassen kommen aus der Datenbank (S.klassen)
 const klasse = (id) => S.klassen.find((k) => k.id === id);
-const klasseText = (id) => (klasse(id) ? klasse(id).name : 'keine Trainerklasse angegeben');
 const klasseOptionen = (gew) => S.klassen.map((k) => `<option value="${k.id}" ${gew === k.id ? 'selected' : ''}>${esc(k.name)}</option>`).join('');
 async function ladeKlassen() {
   if (!APP.prae) { S.klassen = []; return; }
@@ -89,6 +88,13 @@ const hatPrae = (v) => v !== null && v !== undefined && v !== '' && Number(v) > 
 const praeText = (v) => (hatPrae(v) ? euro(v) : 'ohne PRAE');
 const praeWert = (feld) => (feld.value.trim() === '' ? null : Number(feld.value));
 function terminText(s) { return `${datumText(s.date)} · ${zeit(s.start_time)}–${zeit(s.end_time)}`; }
+const gruppenText = (s) => esc(s.group_names.join(', ') || 'ohne Gruppe');
+const ABGESAGT_CHIP = ' <span class="chip nein">abgesagt</span>';
+// Uhrzeit einer Veranstaltung („10:00–12:00“, „10:00“ oder leer)
+const evZeit = (ev) => (ev.start_time ? zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') : '');
+// Vormonat als Wert für <input type="month">
+const vormonat = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const umschalten = (set, key) => (set.has(key) ? set.delete(key) : set.add(key));
 
 const hat = (r) => !!S.me && S.me.roles.includes(r);
 const hatRolle = () => !!S.me && S.me.roles.length > 0;
@@ -148,6 +154,9 @@ function zeigeModal(titel, inhalt, binden) {
     if (binden) binden($('.modal-inhalt', hg), zu);
   });
 }
+// Popup mit Text und OK-Knopf
+const hinweisModal = (titel, inhalt) => zeigeModal(titel, inhalt + '<p><button data-ok>OK</button></p>',
+  (el, zu) => { $('[data-ok]', el).onclick = () => zu(); });
 
 // ------------------------------------------------------------------ Fixe Absagen
 const SECHS_MONATE_ZURUECK = () => { const d = new Date(); d.setMonth(d.getMonth() - 6); return iso(d); };
@@ -295,10 +304,11 @@ const SEITEN = [
   { id: 'profil', titel: 'Profil', gruppe: 'Konto', sicht: () => true, render: seiteProfil },
 ];
 
+// eingeklappte Menügruppen (im Browser gemerkt)
+function navZu() { try { return JSON.parse(localStorage.getItem('navZu') || '[]'); } catch { return []; } }
 function zeichneNav(aktiv) {
   const nav = $('#nav');
-  let zu = [];
-  try { zu = JSON.parse(localStorage.getItem('navZu') || '[]'); } catch (e) { zu = []; }
+  const zu = navZu();
   let html = '', gruppe = '';
   SEITEN.filter((s) => s.sicht()).forEach((s) => {
     if (s.gruppe !== gruppe) {
@@ -322,21 +332,23 @@ function zeichneNav(aktiv) {
     b.setAttribute('aria-expanded', String(offen));
     b.nextElementSibling.hidden = !offen;
     const g = b.dataset.gruppe;
-    let liste = [];
-    try { liste = JSON.parse(localStorage.getItem('navZu') || '[]'); } catch (e) { liste = []; }
-    liste = liste.filter((x) => x !== g); if (!offen) liste.push(g);
+    const liste = navZu().filter((x) => x !== g);
+    if (!offen) liste.push(g);
     try { localStorage.setItem('navZu', JSON.stringify(liste)); } catch (e) { /* egal */ }
   });
   $$('a', nav).forEach((a) => a.addEventListener('click', () => nav.classList.remove('offen')));
 }
 
+function zeigeWer() {
+  $('#wer').textContent = S.me.username + (S.me.roles.length ? ' · ' + S.me.roles.map((r) => ROLLENNAME[r]).join(', ') : '');
+}
 async function route() {
   if (!S.me) return;
   let id = location.hash.slice(1);
   const erlaubt = SEITEN.filter((s) => s.sicht());
   let seite = erlaubt.find((s) => s.id === id) || erlaubt[0];
   zeichneNav(seite.id);
-  $('#wer').textContent = S.me.username + (S.me.roles.length ? ' · ' + S.me.roles.map((r) => ROLLENNAME[r]).join(', ') : '');
+  zeigeWer();
   try { await seite.render(); } catch (e) { main().innerHTML = `<p class="fehler">${esc(e.message || e)}</p>`; console.error(e); }
 }
 
@@ -409,7 +421,7 @@ function zeigeMeldungen(s, abw, fix) {
   const kat = meldungenKategorien(s, abw, fix);
   const block = (titel, cls, l) => `<h3 class="meld-titel">${titel} (${l.length})</h3><div>${l.length
     ? l.map((x) => `<span class="chip ${cls}">${esc(name(x.id) + bis17(s, x.id))}${x.grund ? ' · ' + esc(x.grund) : ''}</span>`).join('') : '<span class="leer">niemand</span>'}</div>`;
-  zeigeModal(`Meldungen · ${terminText(s)}`, `<p class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</p>
+  zeigeModal(`Meldungen · ${terminText(s)}`, `<p class="klein">${esc(s.location)} · ${gruppenText(s)}</p>
     ${block('Kann', 'ja', kat.ja)}${block('Kann vielleicht', 'vielleicht', kat.vielleicht)}${block('Kann nicht', 'nein', kat.nein)}${block('Noch nicht gemeldet', '', kat.keine)}`);
 }
 
@@ -436,8 +448,8 @@ async function seitePlanen() {
     const zusagen = s.availability.filter((a) => a.status === 'ja' && !sperre(abw, fix, a.user_id, s)).length;
     html += `<div class="karte termin ${s.abgesagt ? 'abgesagt' : ''}" data-id="${s.id}">
       <div class="zeile"><div class="wachsen">
-        <div class="datum">${esc(terminText(s))}${s.training_id ? '' : ' <span class="chip">einzeln</span>'}${s.abgesagt ? ' <span class="chip nein">abgesagt</span>' : ''}</div>
-        <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div>
+        <div class="datum">${esc(terminText(s))}${s.training_id ? '' : ' <span class="chip">einzeln</span>'}${s.abgesagt ? ABGESAGT_CHIP : ''}</div>
+        <div class="klein">${esc(s.location)} · ${gruppenText(s)}</div>
         ${offen ? '' : `<div class="eingeklappt-namen">${trainerChips(s)}</div>`}
         ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div>
         <span class="chip ja">${zusagen} kann</span>
@@ -511,7 +523,7 @@ async function seitePlanen() {
     const s = termine.find((x) => x.id === id);
     k.addEventListener('click', (e) => {
       if (e.target.closest('.details') || e.target.closest('[data-meldungen]')) return;
-      S.zu.has(id) ? S.zu.delete(id) : S.zu.add(id);
+      umschalten(S.zu, id);
       seitePlanen();
     });
     $('[data-meldungen]', k).onclick = () => zeigeMeldungen(s, abw, fix);
@@ -592,7 +604,7 @@ async function seiteVerfuegbarkeit() {
     const zeig17 = !weg && (meins === 'ja' || meins === 'vielleicht');
     html += `<div class="karte"><div class="zeile"><div class="wachsen">
       <div class="datum">${esc(terminText(s))}${eingeteilt ? ' <span class="chip ich-orange">eingeteilt</span>' : ''}</div>
-      <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div></div>
+      <div class="klein">${esc(s.location)} · ${gruppenText(s)}</div></div>
       ${knoepfe}</div>
       <label class="check bis17" data-bis17="${s.id}" ${zeig17 ? '' : 'hidden'}><input type="checkbox" ${meinEintrag.bis_17 ? 'checked' : ''} ${sperr17 ? 'disabled' : ''}>kann bis 17:00 kommen</label></div>`;
   });
@@ -611,8 +623,7 @@ async function seiteVerfuegbarkeit() {
     const id = g.dataset.id, st = b.dataset.st;
     const neu = b.classList.contains('an') ? null : st;   // nochmals tippen = Angabe entfernen
     if (g.dataset.gesperrt) {
-      return zeigeModal('Änderung nicht mehr möglich', `<p>${esc(g.dataset.gesperrt === 'eingeteilt' ? EINGETEILT_TEXT : sperrText())}</p><p><button data-ok>OK</button></p>`,
-        (el, zu) => { $('[data-ok]', el).onclick = () => zu(); });
+      return hinweisModal('Änderung nicht mehr möglich', `<p>${esc(g.dataset.gesperrt === 'eingeteilt' ? EINGETEILT_TEXT : sperrText())}</p>`);
     }
     try {
       const box = $(`[data-bis17="${id}"]`);
@@ -669,8 +680,8 @@ async function seiteAbwesenheiten() {
       const m = /ABWESENHEIT_FRIST:(\d+)/.exec(err?.message || '');
       if (!m) return fehler(err);
       const n = Number(m[1]);
-      zeigeModal('Abwesenheit nicht möglich', `<p>${dauer() ? 'In diesem Zeitraum' : 'An diesem Tag'} bist du für ein oder mehrere Trainings eingeteilt, und mindestens eines davon ist weniger als ${n} Tage entfernt. Gib in der Trainer-WA-Gruppe Bescheid!</p>
-        <p class="klein">Die Abwesenheit wurde nicht eingetragen.</p><p><button data-ok>OK</button></p>`, (el, zu) => { $('[data-ok]', el).onclick = () => zu(); });
+      hinweisModal('Abwesenheit nicht möglich', `<p>${dauer() ? 'In diesem Zeitraum' : 'An diesem Tag'} bist du für ein oder mehrere Trainings eingeteilt, und mindestens eines davon ist weniger als ${n} Tage entfernt. Gib in der Trainer-WA-Gruppe Bescheid!</p>
+        <p class="klein">Die Abwesenheit wurde nicht eingetragen.</p>`);
     }
   };
   $$('[data-del]').forEach((b) => b.onclick = async () => {
@@ -687,7 +698,7 @@ async function seiteUebersicht() {
   const h = heute();
   const eintraege = [
     ...ein.map(({ betrag, gruppe, sessions: s }) => ({ datum: s.date, art: s.abgesagt ? 'Training (abgesagt)' : 'Training', titel: (s.group_names.join(', ') || 'Training') + (gruppe ? ` – du: ${gruppe}` : ''), zeit: `${zeit(s.start_time)}–${zeit(s.end_time)}`, ort: s.location, prae: s.abgesagt ? 0 : (betrag ?? (klasse(S.me.trainerklasse) || {}).prae) })),
-    ...reg.map(({ events: e }) => ({ datum: e.date, art: 'Veranstaltung', titel: e.name, zeit: e.start_time ? `${zeit(e.start_time)}${e.end_time ? '–' + zeit(e.end_time) : ''}` : '', ort: e.location, prae: e.prae })),
+    ...reg.map(({ events: e }) => ({ datum: e.date, art: 'Veranstaltung', titel: e.name, zeit: evZeit(e), ort: e.location, prae: e.prae })),
   ];
   const kommend = eintraege.filter((x) => !x.datum || x.datum >= h).sort((a, b) => (a.datum || '9999').localeCompare(b.datum || '9999'));
   const vergangen = eintraege.filter((x) => x.datum && x.datum < h).sort((a, b) => b.datum.localeCompare(a.datum));
@@ -751,11 +762,11 @@ async function seiteVeranstaltungen(bearbeiteId) {
     const offen = S.offen.has(ev.id);
     html += `<div class="karte termin${ev.abgesagt ? ' abgesagt' : ''}" data-id="${ev.id}"><div class="zeile"><div class="wachsen">
       <div class="datum">${ev.abgesagt ? `<s>${esc(ev.name)}</s> <span class="chip nein">abgesagt</span>` : esc(ev.name)}${ev.anmeldung_gesperrt && !ev.abgesagt ? ' <span class="chip">🔒 Anmeldung gesperrt</span>' : ''}</div>
-      <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') : ''}${ev.location ? ' · ' + esc(ev.location) : ''}</div></div>
+      <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + evZeit(ev) : ''}${ev.location ? ' · ' + esc(ev.location) : ''}</div></div>
       ${ich ? '<span class="chip ich">angemeldet</span>' : ''}${APP.prae ? `<span class="chip">${praeText(ev.prae)}</span>` : ''}</div>`;
     if (offen) {
       html += `<div class="details">
-        <p><b>Wann:</b> ${esc(datumText(ev.date))}${ev.start_time ? ', ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') + ' Uhr' : ''}<br>
+        <p><b>Wann:</b> ${esc(datumText(ev.date))}${ev.start_time ? ', ' + evZeit(ev) + ' Uhr' : ''}<br>
         ${APP.prae ? `<b>PRAE:</b> ${praeText(ev.prae)}` : ''}${ev.location ? `${APP.prae ? '<br>' : ''}<b>Ort:</b> ${esc(ev.location)}` : ''}${ev.verwendungszweck && APP.prae ? `<br><b>Für Verwendungszweck:</b> ${esc(ev.verwendungszweck)}` : ''}</p>
         ${ev.info ? `<p style="white-space:pre-wrap">${esc(ev.info)}</p>` : ''}
         <p><b>Angemeldet (${ang.length}):</b> ${ang.length ? ang.map((u) => `<span class="chip">${esc(name(u))}${zeigePlaner ? ` <a href="#" data-ab="${u}" title="abmelden">✕</a>` : ''}</span>`).join('') : '<span class="leer">niemand</span>'}</p>
@@ -812,7 +823,7 @@ async function seiteVeranstaltungen(bearbeiteId) {
     const id = k.dataset.id, ev = evs.find((x) => x.id === id);
     k.addEventListener('click', (e) => {
       if (e.target.closest('.details')) return;
-      S.offen.has(id) ? S.offen.delete(id) : S.offen.add(id);
+      umschalten(S.offen, id);
       seiteVeranstaltungen();
     });
     const b = $('[data-anmelden]', k);
@@ -953,11 +964,10 @@ function downloadAnbieten(ziel, bytes, dateiname) {
 async function seitePrae() {
   praeLinkEntfernen();
   await ladeKlassen();
-  const vor = new Date(); vor.setDate(1); vor.setMonth(vor.getMonth() - 1);
   main().innerHTML = `<h1>PRAE-Dokument erstellen</h1>
     <div class="karte">
       <label for="praeMonat">Monat und Jahr</label>
-      <input type="month" id="praeMonat" value="${vor.getFullYear()}-${String(vor.getMonth() + 1).padStart(2, '0')}" style="max-width:220px">
+      <input type="month" id="praeMonat" value="${vormonat()}" style="max-width:220px">
       <p><button id="praeLos">PDF erstellen</button></p>
       <div id="praeErgebnis"></div>
     </div>
@@ -994,14 +1004,13 @@ async function seiteAbrechnung() {
   praeLinkEntfernen();
   await ladeProfile();
   await ladeKlassen();
-  const vor = new Date(); vor.setDate(1); vor.setMonth(vor.getMonth() - 1);
   const personen = S.profile.filter((p) => p.roles.includes('trainer'))
     .sort((a, b) => (a.aktiv === false) - (b.aktiv === false) || a.username.localeCompare(b.username, 'de'));
   main().innerHTML = `<h1>PRAE & Verwendungszwecke</h1>
     <div class="karte">
       <div class="raster">
         <div><label for="abrPerson">Trainer:in</label><select id="abrPerson">${personen.map((p) => `<option value="${p.id}" ${p.id === S.abrPerson ? 'selected' : ''}>${esc(p.username)}${p.aktiv === false ? ' (inaktiv)' : ''}</option>`).join('')}</select></div>
-        <div><label for="abrMonat">Monat und Jahr</label><input type="month" id="abrMonat" value="${S.abrMonat || `${vor.getFullYear()}-${String(vor.getMonth() + 1).padStart(2, '0')}`}"></div>
+        <div><label for="abrMonat">Monat und Jahr</label><input type="month" id="abrMonat" value="${S.abrMonat || vormonat()}"></div>
       </div>
       <p><button id="abrPrae">PRAE erstellen</button> <button id="abrVz">Verwendungszwecke erstellen</button></p>
       <div id="abrErgebnis"></div>
@@ -1156,7 +1165,7 @@ async function seiteProfil() {
       const { data, error } = await sb.functions.invoke(APP.fnMail, { body: { test: b.dataset.mailtest } });
       if (error) {
         let t = ''; try { const b = await error.context.json(); t = b.error || ''; } catch { /* leer */ }
-        throw new Error(t || (error.context?.status === 404 ? 'Die Edge Function „wochenmail“ ist noch nicht eingerichtet.' : error.message));
+        throw new Error(t || (error.context?.status === 404 ? `Die Edge Function „${APP.fnMail}“ ist noch nicht eingerichtet.` : error.message));
       }
       toast(data?.gesendet ? `Test-E-Mail an ${email} verschickt` : (data?.hinweis || 'Keine E-Mail verschickt'), 5000);
     } catch (err) { fehler(err); } finally { b.disabled = false; }
@@ -1166,7 +1175,7 @@ async function seiteProfil() {
     try {
       await q(sb.rpc('setze_anzeigename', { p_name: $('#pAnzeige').value }));
       await ladeProfile(); toast('Name gespeichert');
-      $('#wer').textContent = S.me.username + (S.me.roles.length ? ' · ' + S.me.roles.map((r) => ROLLENNAME[r]).join(', ') : '');
+      zeigeWer();
     } catch (err) { fehler(err); }
   };
   $('#fPrae').onsubmit = async (e) => {
@@ -1202,7 +1211,7 @@ async function seitePlanung() {
     });
     const offen = S.offen.has('p' + s.id);
     html += `<div class="karte termin" data-id="${s.id}"><div class="zeile"><div class="wachsen">
-      <div class="datum">${esc(terminText(s))}${s.abgesagt ? ' <span class="chip nein">abgesagt</span>' : ''}</div><div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div></div>
+      <div class="datum">${esc(terminText(s))}${s.abgesagt ? ABGESAGT_CHIP : ''}</div><div class="klein">${esc(s.location)} · ${gruppenText(s)}</div></div>
       <div class="zahlen"><span class="chip ich">${kat.eingeteilt.length} eingeteilt</span><span class="chip ja">${kat.ja.length} kann</span>
       <span class="chip vielleicht">${kat.vielleicht.length} vielleicht</span><span class="chip nein">${kat.nein.length} kann nicht</span>
       <span class="chip">${kat.keine.length} keine Angabe</span></div></div>`;
@@ -1218,7 +1227,7 @@ async function seitePlanung() {
   $$('.termin').forEach((k) => k.addEventListener('click', (e) => {
     if (e.target.closest('.details')) return;
     const id = 'p' + k.dataset.id;
-    S.offen.has(id) ? S.offen.delete(id) : S.offen.add(id);
+    umschalten(S.offen, id);
     seitePlanung();
   }));
 }
@@ -1264,6 +1273,8 @@ async function seiteNachricht() {
 // Trainer:innen fürs Archiv: auch inaktive (gekennzeichnet)
 const archivTrainer = () => S.profile.filter((p) => p.roles.includes('trainer'))
   .sort((a, b) => (b.aktiv !== false) - (a.aktiv !== false) || a.username.localeCompare(b.username, 'de'));
+const archivOptionen = (ohne) => archivTrainer().filter((p) => !ohne.includes(p.id))
+  .map((p) => `<option value="${p.id}">${esc(p.username)}${p.aktiv === false ? ' (inaktiv)' : ''}</option>`).join('');
 const trainerHaken = (feld) => `<div class="trainer-haken">${archivTrainer().map((p) => `<label class="check"><input type="checkbox" name="${feld}" value="${p.id}">${esc(p.username)}${p.aktiv === false ? ' <span class="klein">(inaktiv)</span>' : ''}</label>`).join('') || '<span class="leer">keine Trainer:innen</span>'}</div>`;
 
 async function seiteArchiv() {
@@ -1310,8 +1321,8 @@ async function seiteArchiv() {
     const ein = s.assignments.map((a) => a.user_id);
     const offen = S.offen.has('a' + s.id);
     html += `<div class="karte termin ${s.abgesagt ? 'abgesagt' : ''}" data-id="${s.id}"><div class="zeile"><div class="wachsen">
-      <div class="datum">${esc(terminText(s))}${s.abgesagt ? ' <span class="chip nein">abgesagt</span>' : ''}</div>
-      <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}</div>
+      <div class="datum">${esc(terminText(s))}${s.abgesagt ? ABGESAGT_CHIP : ''}</div>
+      <div class="klein">${esc(s.location)} · ${gruppenText(s)}</div>
       ${offen ? '' : `<div class="eingeklappt-namen">${trainerChips(s)}</div>`}
       ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div>
       <span class="chip">${ein.length} eingeteilt</span></div>`;
@@ -1322,7 +1333,7 @@ async function seiteArchiv() {
         ${zeigeEdit ? `<button class="zweit klein-btn" data-raus="${u}">Austragen</button>` : ''}</div>`).join('') : '<p class="leer">Niemand eingeteilt.</p>');
       if (zeigeEdit) {
         html += `<label>Trainer:in eintragen</label><select data-rein><option value="">– auswählen –</option>
-          ${archivTrainer().filter((p) => !ein.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.username)}${p.aktiv === false ? ' (inaktiv)' : ''}</option>`).join('')}</select>
+          ${archivOptionen(ein)}</select>
           <p><button class="zweit klein-btn" data-loeschen>Termin aus dem Archiv löschen</button></p>`;
       }
       html += '</div>';
@@ -1335,7 +1346,7 @@ async function seiteArchiv() {
     const offen = S.offen.has('e' + ev.id);
     html += `<div class="karte termin" data-ev="${ev.id}"><div class="zeile"><div class="wachsen">
       <div class="datum">🏆 ${esc(ev.name)}</div>
-      <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + zeit(ev.start_time) + (ev.end_time ? '–' + zeit(ev.end_time) : '') : ''}${ev.location ? ' · ' + esc(ev.location) : ''}${APP.prae ? ' · ' + praeText(ev.prae) : ''}</div>
+      <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + evZeit(ev) : ''}${ev.location ? ' · ' + esc(ev.location) : ''}${APP.prae ? ' · ' + praeText(ev.prae) : ''}</div>
       ${offen ? '' : `<div class="eingeklappt-namen">${ang.length ? ang.map((u) => `<span class="chip ${u === S.me.id ? 'ich-orange' : ''}">${esc(name(u))}</span>`).join('') : '<span class="leer">niemand</span>'}</div>`}</div>
       <span class="chip">${ang.length} dabei</span></div>`;
     if (offen) {
@@ -1345,7 +1356,7 @@ async function seiteArchiv() {
       if (ev.info) html += `<p class="klein" style="white-space:pre-wrap">${esc(ev.info)}</p>`;
       if (zeigeEvEdit) {
         html += `<label>Trainer:in hinzufügen</label><select data-evrein><option value="">– auswählen –</option>
-          ${archivTrainer().filter((p) => !ang.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.username)}${p.aktiv === false ? ' (inaktiv)' : ''}</option>`).join('')}</select>
+          ${archivOptionen(ang)}</select>
           <p><button class="zweit klein-btn" data-evbearb>Bearbeiten</button> <button class="zweit klein-btn" data-evloeschen>Veranstaltung löschen</button></p>`;
       }
       html += '</div>';
@@ -1501,7 +1512,7 @@ async function seiteArchiv() {
     const id = k.dataset.id;
     k.addEventListener('click', (e) => {
       if (e.target.closest('.details')) return;
-      S.offen.has('a' + id) ? S.offen.delete('a' + id) : S.offen.add('a' + id);
+      umschalten(S.offen, 'a' + id);
       seiteArchiv();
     });
     const sel = $('[data-rein]', k);
@@ -1525,7 +1536,7 @@ async function seiteArchiv() {
     const id = k.dataset.ev;
     k.addEventListener('click', (e) => {
       if (e.target.closest('.details')) return;
-      S.offen.has('e' + id) ? S.offen.delete('e' + id) : S.offen.add('e' + id);
+      umschalten(S.offen, 'e' + id);
       seiteArchiv();
     });
     const sel = $('[data-evrein]', k);
@@ -1663,9 +1674,9 @@ async function benutzerFunktion(userId, aktion) {
   let status = error.context?.status, text = '';
   try { const b = await error.context.json(); text = b.error || b.message || b.msg || JSON.stringify(b); }
   catch { try { text = await error.context.text(); } catch { /* leer */ } }
-  if (status === 404) throw new Error('Die Edge Function „reset-pin“ wurde nicht gefunden. Name in Supabase prüfen (genau „reset-pin“).');
-  if (status === 401 && !text.includes('angemeldet')) throw new Error('Die Edge Function lehnt den Aufruf ab (401). In Supabase bei „reset-pin“ „Verify JWT“ ausschalten.');
-  if (/benutzer_aktiv_setzen/.test(text)) throw new Error('In der Datenbank fehlt eine Funktion. Bitte die neueste schema.sql in Supabase ausführen. (' + text + ')');
+  if (status === 404) throw new Error(`Die Edge Function „${APP.fnReset}“ wurde nicht gefunden. Name in Supabase prüfen.`);
+  if (status === 401 && !text.includes('angemeldet')) throw new Error(`Die Edge Function lehnt den Aufruf ab (401). In Supabase bei „${APP.fnReset}“ „Verify JWT“ ausschalten.`);
+  if (/benutzer_aktiv_setzen/.test(text)) throw new Error('In der Datenbank fehlt die Funktion benutzer_aktiv_setzen. (' + text + ')');
   throw new Error(text ? `${text} (Status ${status})` : (error.message || 'Unbekannter Fehler'));
 }
 async function seiteBenutzer() {
@@ -1967,8 +1978,8 @@ async function seiteStart() {
     </div>
     <h2>Deine nächsten Trainings (14 Tage)</h2>
     ${naechste.length ? naechste.map((s) => `<div class="karte ${s.abgesagt ? 'abgesagt' : ''}">
-      <div class="zeile"><div class="wachsen"><div class="datum">${esc(terminText(s))}${s.abgesagt ? ' <span class="chip nein">abgesagt</span>' : ''}</div>
-      <div class="klein">${esc(s.location)} · ${esc(s.group_names.join(', ') || 'ohne Gruppe')}${s.gruppe ? ` · <b>du: ${esc(s.gruppe)}</b>` : ''}</div>
+      <div class="zeile"><div class="wachsen"><div class="datum">${esc(terminText(s))}${s.abgesagt ? ABGESAGT_CHIP : ''}</div>
+      <div class="klein">${esc(s.location)} · ${gruppenText(s)}${s.gruppe ? ` · <b>du: ${esc(s.gruppe)}</b>` : ''}</div>
       ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div></div></div>`).join('')
       : '<p class="leer">In den nächsten 14 Tagen bist du nicht eingeteilt.</p>'}
     <p><a href="#einteilung">Zur ganzen Einteilung →</a></p>
@@ -1978,7 +1989,7 @@ async function seiteStart() {
       const n = (ev.event_registrations || []).length;
       return `<div class="karte"><div class="zeile"><div class="wachsen">
         <div class="datum">${esc(ev.name)}${ich ? ' <span class="chip ja">angemeldet</span>' : ''}</div>
-        <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + esc(zeit(ev.start_time)) + (ev.end_time ? '–' + esc(zeit(ev.end_time)) : '') : ''}${ev.location ? ' · ' + esc(ev.location) : ''}
+        <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + evZeit(ev) : ''}${ev.location ? ' · ' + esc(ev.location) : ''}
           · ${n} ${n === 1 ? 'Person' : 'Personen'} angemeldet</div></div>
         <a class="btn zweit klein-btn" href="#veranstaltungen">Details</a></div></div>`;
     }).join('') : '<p class="leer">In den nächsten 14 Tagen gibt es keine Veranstaltungen.</p>'}
