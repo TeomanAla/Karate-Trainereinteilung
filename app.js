@@ -9,7 +9,7 @@ const APP = Object.assign({
   rollen: ['trainer', 'planer', 'admin', 'beobachter', 'abrechnung'],
   fnMail: 'wochenmail', fnKalender: 'kalender', fnReset: 'reset-pin',
   logoBild: 'icons/icon-192.png',                              // App-Icon (Anmeldeseiten)
-  version: '0.5.3',
+  version: '0.5.4',
 }, window.APP_CONFIG || {});
 
 // Versionsnummer 0.X.Y – neue Funktion: X + 1 (Y auf 0); Fehlerkorrektur oder Anpassung: Y + 1
@@ -58,6 +58,19 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const main = () => $('#main');
+
+// Strich-Symbole (lucide, 24er-Raster) statt Emojis; Größe und Farbe kommen aus .ico in styles.css
+const ICONS = {
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  notiz: '<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/>',
+  schloss: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  kalender: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  pokal: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+  warnung: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+};
+const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
 function toast(text, ms = 2800) {
   const t = $('#toast'); t.textContent = text; t.classList.add('zeigen');
@@ -145,7 +158,7 @@ function zeigeModal(titel, inhalt, binden) {
     const hg = document.createElement('div');
     hg.className = 'modal-hg';
     hg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(titel)}">
-      <div class="modal-kopf"><h2>${esc(titel)}</h2><button class="icon-btn" data-zu aria-label="Schließen">✕</button></div>
+      <div class="modal-kopf"><h2>${esc(titel)}</h2><button class="icon-btn" data-zu aria-label="Schließen">${ico('x')}</button></div>
       <div class="modal-inhalt">${inhalt}</div></div>`;
     document.body.appendChild(hg);
     const zu = (wert) => { hg.remove(); fertig(wert); };
@@ -316,7 +329,7 @@ function zeichneNav(aktiv) {
       gruppe = s.gruppe;
       const offen = !zu.includes(gruppe);
       html += `<button type="button" class="gruppe" data-gruppe="${esc(gruppe)}" aria-expanded="${offen}">
-        <span>${esc(gruppe)}</span><span class="pfeil" aria-hidden="true">▾</span></button>
+        <span>${esc(gruppe)}</span><span class="pfeil">${ico('chevron')}</span></button>
         <div class="gruppe-inhalt" ${offen ? '' : 'hidden'}>`;
     }
     html += `<a href="#${s.id}" class="${s.id === aktiv ? 'aktiv' : ''}">${esc(s.titel)}</a>`;
@@ -399,7 +412,7 @@ async function seiteEinteilung() {
           <td>${esc(datumText(s.date, false))}</td><td>${WOCHENTAGE[(d.getDay() + 6) % 7]}</td>
           <td>${zeit(s.start_time)}–${zeit(s.end_time)}</td>
           <td class="trainer-spalte">${s.abgesagt ? '<span class="chip nein">abgesagt</span> ' : ''}${trainerChips(s)}
-            ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</td>
+            ${s.notiz ? `<div class="notiz">${ico('notiz')}<span>${esc(s.notiz)}</span></div>` : ''}</td>
           <td>${esc(s.location)}</td><td>${esc(s.group_names.join(', ') || '–')}</td></tr>`;
       }).join('')}</tbody></table></div>`;
   }
@@ -451,7 +464,7 @@ async function seitePlanen() {
         <div class="datum">${esc(terminText(s))}${s.training_id ? '' : ' <span class="chip">einzeln</span>'}${s.abgesagt ? ABGESAGT_CHIP : ''}</div>
         <div class="klein">${esc(s.location)} · ${gruppenText(s)}</div>
         ${offen ? '' : `<div class="eingeklappt-namen">${trainerChips(s)}</div>`}
-        ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div>
+        ${s.notiz ? `<div class="notiz">${ico('notiz')}<span>${esc(s.notiz)}</span></div>` : ''}</div>
         <span class="chip ja">${zusagen} kann</span>
         <span class="chip ${ein.includes(S.me.id) ? 'ich' : ''}">${ein.length} eingeteilt</span>
         <button class="zweit klein-btn" data-meldungen>Meldungen</button></div>`;
@@ -569,7 +582,7 @@ async function seitePlanen() {
 
 // ------------------------------------------------------------------ Meine Verfügbarkeit
 const sperrText = () => (frist('verfuegbarkeit') > 0
-  ? `Du kannst deine Verfügbarkeit nur bis ${frist('verfuegbarkeit')} Tag${frist('verfuegbarkeit') === 1 ? '' : 'e'} vor dem Training ändern. Gib in der Trainer-WA-Gruppe Bescheid!`
+  ? `Du kannst deine Verfügbarkeit nur bis ${frist('verfuegbarkeit')} Tag${frist('verfuegbarkeit') === 1 ? '' : 'e'} vor dem Training ändern. Gib in der Trainer-WA-Gruppe Bescheid.`
   : 'Dieses Training ist schon vorbei.');
 const EINGETEILT_TEXT = 'Du bist für dieses Training schon eingeteilt. Deine Verfügbarkeit kannst du nicht mehr ändern – gib in der Trainer-WA-Gruppe Bescheid!';
 const tageBis = (datum) => Math.round((vonIso(datum) - vonIso(heute())) / 86400000);
@@ -594,8 +607,8 @@ async function seiteVerfuegbarkeit() {
     if (weg) knoepfe = `<span class="chip nein">${esc(weg)}</span>`;
     else if (gesperrt) {
       knoepfe = `<div class="status-btns" data-id="${s.id}" data-gesperrt="${eingeteilt ? 'eingeteilt' : 'frist'}">${meins
-        ? `<button class="${meins} an" data-st="${meins}">${STATUSNAME[meins]} 🔒</button>`
-        : '<button class="an ja" data-st="">eingeteilt 🔒</button>'}</div>`;
+        ? `<button class="${meins} an" data-st="${meins}">${STATUSNAME[meins]} ${ico('schloss')}</button>`
+        : `<button class="an ja" data-st="">eingeteilt ${ico('schloss')}</button>`}</div>`;
     } else {
       knoepfe = `<div class="status-btns" data-id="${s.id}" ${eingeteilt ? 'data-eingeteilt="1"' : ''}>
         ${['ja', 'vielleicht', 'nein'].map((st) => `<button class="${st} ${meins === st ? 'an' : ''}" data-st="${st}">${STATUSNAME[st]}</button>`).join('')}</div>`;
@@ -680,7 +693,7 @@ async function seiteAbwesenheiten() {
       const m = /ABWESENHEIT_FRIST:(\d+)/.exec(err?.message || '');
       if (!m) return fehler(err);
       const n = Number(m[1]);
-      hinweisModal('Abwesenheit nicht möglich', `<p>${dauer() ? 'In diesem Zeitraum' : 'An diesem Tag'} bist du für ein oder mehrere Trainings eingeteilt, und mindestens eines davon ist weniger als ${n} Tage entfernt. Gib in der Trainer-WA-Gruppe Bescheid!</p>
+      hinweisModal('Abwesenheit nicht möglich', `<p>${dauer() ? 'In diesem Zeitraum' : 'An diesem Tag'} bist du für ein oder mehrere Trainings eingeteilt, und mindestens eines davon ist weniger als ${n} Tage entfernt. Gib in der Trainer-WA-Gruppe Bescheid.</p>
         <p class="klein">Die Abwesenheit wurde nicht eingetragen.</p>`);
     }
   };
@@ -720,7 +733,7 @@ async function kalenderBox(box, neu = false) {
     if (!t) t = await q(sb.from('kalender_tokens').insert({ user_id: S.me.id }).select('token').single());
     const url = `${CFG.SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/${APP.fnKalender}?token=${t.token}`;
     const webcal = url.replace(/^https?:/, 'webcal:');
-    box.innerHTML = `<b>📅 Meine Trainings im eigenen Kalender</b>
+    box.innerHTML = `<b>${ico('kalender')} Meine Trainings im eigenen Kalender</b>
       <p class="klein">Abonniere diesen Link in deiner Kalender-App. Neue Einteilungen, Änderungen und Absagen erscheinen dann automatisch.
         Wie oft aktualisiert wird, bestimmt die Kalender-App (iPhone meist stündlich, Google Kalender alle paar Stunden).</p>
       <div class="zeile"><input readonly value="${esc(url)}" id="kalUrl" style="flex:1;min-width:12rem">
@@ -761,7 +774,7 @@ async function seiteVeranstaltungen(bearbeiteId) {
     const fristVorbei = ev.date && tageBis(ev.date) < frist('veranstaltung');
     const offen = S.offen.has(ev.id);
     html += `<div class="karte termin${ev.abgesagt ? ' abgesagt' : ''}" data-id="${ev.id}"><div class="zeile"><div class="wachsen">
-      <div class="datum">${ev.abgesagt ? `<s>${esc(ev.name)}</s> <span class="chip nein">abgesagt</span>` : esc(ev.name)}${ev.anmeldung_gesperrt && !ev.abgesagt ? ' <span class="chip">🔒 Anmeldung gesperrt</span>' : ''}</div>
+      <div class="datum">${ev.abgesagt ? `<s>${esc(ev.name)}</s> <span class="chip nein">abgesagt</span>` : esc(ev.name)}${ev.anmeldung_gesperrt && !ev.abgesagt ? ` <span class="chip">${ico('schloss')} Anmeldung gesperrt</span>` : ''}</div>
       <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + evZeit(ev) : ''}${ev.location ? ' · ' + esc(ev.location) : ''}</div></div>
       ${ich ? '<span class="chip ich">angemeldet</span>' : ''}${APP.prae ? `<span class="chip">${praeText(ev.prae)}</span>` : ''}</div>`;
     if (offen) {
@@ -769,10 +782,10 @@ async function seiteVeranstaltungen(bearbeiteId) {
         <p><b>Wann:</b> ${esc(datumText(ev.date))}${ev.start_time ? ', ' + evZeit(ev) + ' Uhr' : ''}<br>
         ${APP.prae ? `<b>PRAE:</b> ${praeText(ev.prae)}` : ''}${ev.location ? `${APP.prae ? '<br>' : ''}<b>Ort:</b> ${esc(ev.location)}` : ''}${ev.verwendungszweck && APP.prae ? `<br><b>Für Verwendungszweck:</b> ${esc(ev.verwendungszweck)}` : ''}</p>
         ${ev.info ? `<p style="white-space:pre-wrap">${esc(ev.info)}</p>` : ''}
-        <p><b>Angemeldet (${ang.length}):</b> ${ang.length ? ang.map((u) => `<span class="chip">${esc(name(u))}${zeigePlaner ? ` <a href="#" data-ab="${u}" title="abmelden">✕</a>` : ''}</span>`).join('') : '<span class="leer">niemand</span>'}</p>
+        <p><b>Angemeldet (${ang.length}):</b> ${ang.length ? ang.map((u) => `<span class="chip">${esc(name(u))}${zeigePlaner ? ` <a href="#" data-ab="${u}" title="abmelden" aria-label="abmelden">${ico('x')}</a>` : ''}</span>`).join('') : '<span class="leer">niemand</span>'}</p>
         ${(istTrainer() || istBeob()) ? (ev.abgesagt ? '<p class="klein">Die Veranstaltung wurde abgesagt.</p>'
           : vorbei ? '<p class="klein">Die Veranstaltung ist vorbei.</p>'
-          : ev.anmeldung_gesperrt ? '<p class="klein">🔒 Die Anmeldung ist gesperrt – nur Planer:innen können noch ein- oder austragen.</p>'
+          : ev.anmeldung_gesperrt ? `<p class="klein">${ico('schloss')} Die Anmeldung ist gesperrt – nur Planer:innen können noch ein- oder austragen.</p>`
           : fristVorbei ? `<p class="klein">An- und Abmelden geht nur bis ${frist('veranstaltung')} Tage vorher – gib in der Trainer-WA-Gruppe Bescheid.</p>`
           : `<button data-anmelden="${ich ? 'ab' : 'an'}">${ich ? 'Abmelden' : 'Anmelden'}</button>`) : ''}
         ${zeigePlaner ? `${ev.abgesagt ? '' : `<label>Trainer:in anmelden</label><select data-plus><option value="">– auswählen –</option>
@@ -878,7 +891,7 @@ function praeLinkEntfernen() {
   URL.revokeObjectURL(praeLink.href); praeLink.remove(); praeLink = null;
   document.removeEventListener('click', praeKlickAnderswo, true);
 }
-function praeKlickAnderswo(e) { if (praeLink && e.target !== praeLink) praeLinkEntfernen(); }
+function praeKlickAnderswo(e) { if (praeLink && !praeLink.contains(e.target)) praeLinkEntfernen(); }
 window.addEventListener('hashchange', praeLinkEntfernen);
 
 // PDF-Bibliothek: lokal aus vendor/, sonst Ersatz aus dem Internet laden
@@ -953,7 +966,7 @@ function praeZusammenfassung(daten, pdf, jahr, monat, satzText, klasseWo) {
 function downloadAnbieten(ziel, bytes, dateiname) {
   praeLinkEntfernen();
   const a = document.createElement('a');
-  a.className = 'btn download'; a.textContent = '⬇ ' + dateiname + ' herunterladen';
+  a.className = 'btn download'; a.innerHTML = ico('download') + ' ' + esc(dateiname) + ' herunterladen';
   a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
   a.download = dateiname;
   a.onclick = () => setTimeout(praeLinkEntfernen, 500);
@@ -980,7 +993,7 @@ async function seitePrae() {
         <li><b>Verein:</b> Als Verein ist „${esc(VEREIN)}“ eingetragen.</li>
         <li><b>Unterschrift:</b> Das Formular musst du noch selbst unterschreiben.</li>
       </ul></div>
-    <p class="warnung">⚠️ <b>Gleich speichern!</b> Das PDF wird nirgends gespeichert. Der Download wird nur einmal angeboten und verschwindet, sobald du woanders hintippst.</p>`;
+    <p class="warnung">${ico('warnung')} <b>Gleich speichern:</b> Das PDF wird nirgends gespeichert. Der Download wird nur einmal angeboten und verschwindet, sobald du woanders hintippst.</p>`;
   $('#praeLos').onclick = async (e) => {
     e.stopPropagation();
     praeLinkEntfernen();
@@ -1023,7 +1036,7 @@ async function seiteAbrechnung() {
           Bei mehr als 21 Einträgen kommt eine weitere Seite dazu.</li>
         <li><b>Leere Angaben</b> (z. B. fehlendes Geburtsdatum oder Veranstaltung ohne Verwendungszweck) werden im PDF als hellblaue Felder zum Ausfüllen angelegt.</li>
       </ul></div>
-    <p class="warnung">⚠️ <b>Gleich speichern!</b> Die PDFs werden nirgends gespeichert. Der Download wird nur einmal angeboten und verschwindet, sobald du woanders hintippst.</p>`;
+    <p class="warnung">${ico('warnung')} <b>Gleich speichern:</b> Die PDFs werden nirgends gespeichert. Der Download wird nur einmal angeboten und verschwindet, sobald du woanders hintippst.</p>`;
   if (!personen.length) { $('#abrErgebnis').innerHTML = '<p class="leer">Es gibt noch keine Trainer:innen.</p>'; return; }
 
   const erstelle = async (art, e) => {
@@ -1324,7 +1337,7 @@ async function seiteArchiv() {
       <div class="datum">${esc(terminText(s))}${s.abgesagt ? ABGESAGT_CHIP : ''}</div>
       <div class="klein">${esc(s.location)} · ${gruppenText(s)}</div>
       ${offen ? '' : `<div class="eingeklappt-namen">${trainerChips(s)}</div>`}
-      ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div>
+      ${s.notiz ? `<div class="notiz">${ico('notiz')}<span>${esc(s.notiz)}</span></div>` : ''}</div>
       <span class="chip">${ein.length} eingeteilt</span></div>`;
     if (offen) {
       const ass = (u) => s.assignments.find((a) => a.user_id === u) || {};
@@ -1345,7 +1358,7 @@ async function seiteArchiv() {
     const ang = ev.event_registrations.map((r) => r.user_id);
     const offen = S.offen.has('e' + ev.id);
     html += `<div class="karte termin" data-ev="${ev.id}"><div class="zeile"><div class="wachsen">
-      <div class="datum">🏆 ${esc(ev.name)}</div>
+      <div class="datum">${ico('pokal')} ${esc(ev.name)}</div>
       <div class="klein">${esc(datumText(ev.date))}${ev.start_time ? ' · ' + evZeit(ev) : ''}${ev.location ? ' · ' + esc(ev.location) : ''}${APP.prae ? ' · ' + praeText(ev.prae) : ''}</div>
       ${offen ? '' : `<div class="eingeklappt-namen">${ang.length ? ang.map((u) => `<span class="chip ${u === S.me.id ? 'ich-orange' : ''}">${esc(name(u))}</span>`).join('') : '<span class="leer">niemand</span>'}</div>`}</div>
       <span class="chip">${ang.length} dabei</span></div>`;
@@ -1969,7 +1982,7 @@ async function seiteStart() {
   const mo = zaehle(monat + '-01', monat + '-31'), ja = zaehle(jahrVon, jahrBis);
   const naechste = liste.filter((s) => s.date >= h && s.date <= bis14).sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
   const monatsname = jetzt.toLocaleDateString('de-AT', { month: 'long' });
-  main().innerHTML = `<h1>Hallo ${esc(S.me.username)}!</h1>
+  main().innerHTML = `<h1>Meine Übersicht</h1>
     <div class="kacheln">
       <div class="kachel"><div class="zahl">${mo.gehalten}</div><div class="klein">Trainings gehalten im ${esc(monatsname)}</div></div>
       <div class="kachel"><div class="zahl">${mo.eingetragen}</div><div class="klein">noch eingeteilt im ${esc(monatsname)}</div></div>
@@ -1980,7 +1993,7 @@ async function seiteStart() {
     ${naechste.length ? naechste.map((s) => `<div class="karte ${s.abgesagt ? 'abgesagt' : ''}">
       <div class="zeile"><div class="wachsen"><div class="datum">${esc(terminText(s))}${s.abgesagt ? ABGESAGT_CHIP : ''}</div>
       <div class="klein">${esc(s.location)} · ${gruppenText(s)}${s.gruppe ? ` · <b>du: ${esc(s.gruppe)}</b>` : ''}</div>
-      ${s.notiz ? `<div class="notiz">📝 ${esc(s.notiz)}</div>` : ''}</div></div></div>`).join('')
+      ${s.notiz ? `<div class="notiz">${ico('notiz')}<span>${esc(s.notiz)}</span></div>` : ''}</div></div></div>`).join('')
       : '<p class="leer">In den nächsten 14 Tagen bist du nicht eingeteilt.</p>'}
     <p><a href="#einteilung">Zur ganzen Einteilung →</a></p>
     <h2>Nächste Veranstaltungen (14 Tage)</h2>
