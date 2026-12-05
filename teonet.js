@@ -151,7 +151,7 @@ window.TeoNet = (() => {
     kopfWeg();
     main().innerHTML = `<div class="anmelde karte" style="max-width:460px">
       <h1>${logoHtml()} ${esc(C.appName)}</h1>
-      <p>Hallo <b>${esc(konto?.benutzername || konto?.email || '')}</b>! Mit deinem TeoNet-Konto hast du noch keinen Zugang zu <b>${esc(C.appName)}</b>.</p>
+      <p>Du bist als <b>${esc(konto?.benutzername || konto?.email || '')}</b> angemeldet, hast mit deinem TeoNet-Konto aber noch keinen Zugang zu <b>${esc(C.appName)}</b>.</p>
       <form id="tnZugang">
         ${C.pflichtHtml ? await C.pflichtHtml(konto?.benutzername || '') : ''}
         <p class="klein">Nach dem Absenden bekommen die Admins von ${esc(C.appName)} deine Anfrage. Sie vergeben dir dann deine Rollen.</p>
@@ -174,8 +174,8 @@ window.TeoNet = (() => {
     kopfWeg();
     main().innerHTML = `<div class="anmelde karte" style="max-width:460px">
       <h1>${logoHtml()} ${esc(C.appName)}</h1>
-      <p>Hallo <b>${esc(konto?.benutzername || konto?.email || '')}</b>!</p>
-      <div class="hinweis">⏳ Deine Anfrage für <b>${esc(C.appName)}</b> ist angekommen und wird von den Admins bearbeitet.
+      <p class="klein">Angemeldet als <b>${esc(konto?.benutzername || konto?.email || '')}</b></p>
+      <div class="hinweis">Deine Anfrage für <b>${esc(C.appName)}</b> ist angekommen und wird von den Admins bearbeitet.
         Sobald du freigeschaltet bist, kannst du die App hier ganz normal nutzen.</div>
       <p><button id="tnNeu">Erneut prüfen</button> <button class="zweit" id="tnAus">Abmelden</button></p></div>`;
     $('#tnNeu').onclick = () => C.nachAnmeldung();
@@ -187,7 +187,7 @@ window.TeoNet = (() => {
     kopfWeg();
     main().innerHTML = `<div class="anmelde karte">
       <h1>${logoHtml()} Neues Passwort</h1>
-      <p>Hallo <b>${esc(konto?.benutzername || konto?.email || '')}</b>! Dein Passwort wurde zurückgesetzt. Bitte wähle jetzt ein eigenes.</p>
+      <p>Das Passwort für <b>${esc(konto?.benutzername || konto?.email || '')}</b> wurde zurückgesetzt. Bitte wähle jetzt ein eigenes.</p>
       <form id="tnPwForm">
         <label for="tnPw">Neues Passwort (mindestens 6 Zeichen)</label><input id="tnPw" type="password" minlength="6" required autocomplete="new-password">
         <label for="tnPw2">Wiederholen</label><input id="tnPw2" type="password" minlength="6" required autocomplete="new-password">
